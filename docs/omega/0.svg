@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="500" height="140" viewBox="0 0 500 140" font-family="Arial,sans-serif">
+<title>Next.js dashboard · Workspace</title>
+<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#192d46"/><stop offset="1" stop-color="#0c1527"/></linearGradient></defs>
+<rect x="2" y="2" width="496" height="136" rx="17" fill="url(#g)" stroke="#5eead4" stroke-width="2"/>
+<circle cx="468" cy="31" r="16" fill="#5eead4" opacity=".12"/>
+<path d="M462 28l6 6 6 -6" fill="none" stroke="#5eead4" stroke-width="2.4"/>
+<text x="250" y="38" font-size="16" fill="#5eead4" text-anchor="middle" font-weight="bold">WORKSPACE</text><text x="250" y="81" font-size="30" fill="white" text-anchor="middle" font-weight="bold">Next.js dashboard</text><text x="250" y="114" font-size="18" fill="#c5d4e8" text-anchor="middle" font-weight="bold">Charts, bots and manual orders</text>
+</svg>
