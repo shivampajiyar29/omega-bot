@@ -28,7 +28,7 @@ class RiskGuard:
             violations.append(f"Order value ₹{order_value:,.0f} exceeds max ₹{max_val:,.0f}")
 
         max_daily = self.config.get("max_daily_loss", 5000)
-        if abs(self._daily_loss) >= max_daily:
+        if self._daily_loss <= -max_daily:
             violations.append(f"Daily loss limit ₹{max_daily:,.0f} reached")
 
         max_pos = self.config.get("max_open_positions", 10)

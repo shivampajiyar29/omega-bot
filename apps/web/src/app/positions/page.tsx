@@ -5,8 +5,8 @@ export default function PositionsPage() {
   const { data: positions = [], isLoading, error, refetch } = usePositions(true);
   const closePosition = useClosePosition();
 
-  const totalPnl = (positions as any[]).reduce((s, p: any) => s + Number(p.unrealized_pnl ?? 0), 0);
-  const totalValue = (positions as any[]).reduce((s, p: any) => s + Number((p.current_price ?? p.avg_price) * p.quantity), 0);
+  const totalPnl = (positions as any[]).filter(p => !p.symbol.endsWith("USDT")).reduce((s, p: any) => s + Number(p.unrealized_pnl ?? 0), 0);
+  const totalValue = (positions as any[]).filter(p => !p.symbol.endsWith("USDT")).reduce((s, p: any) => s + Number((p.current_price ?? p.avg_price) * p.quantity), 0);
 
   return (
     <div style={{ maxWidth: 1000 }}>
@@ -30,8 +30,8 @@ export default function PositionsPage() {
       {/* Summary row */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, marginBottom: 16 }}>
         <MetricCard label="Total Positions" value={positions.length.toString()} />
-        <MetricCard label="Positions Value" value={`₹${totalValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`} />
-        <MetricCard label="Unrealized P&L" value={`${totalPnl >= 0 ? "+" : ""}₹${totalPnl.toFixed(0)}`} color={totalPnl >= 0 ? "var(--green)" : "var(--red)"} />
+        <MetricCard label="INR Positions Value" value={`₹${totalValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`} />
+        <MetricCard label="INR Unrealized P&L" value={`${totalPnl >= 0 ? "+" : ""}₹${totalPnl.toFixed(0)}`} color={totalPnl >= 0 ? "var(--green)" : "var(--red)"} />
       </div>
 
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
@@ -67,21 +67,21 @@ export default function PositionsPage() {
                   </span>
                 </td>
                 <td>{qty}</td>
-                <td style={{ fontFamily: "IBM Plex Mono, monospace" }}>₹{avg.toLocaleString("en-IN")}</td>
+                <td style={{ fontFamily: "IBM Plex Mono, monospace" }}>{p.symbol.endsWith("USDT") ? "USDT " : "₹"}{avg.toLocaleString("en-IN")}</td>
                 <td style={{ fontFamily: "IBM Plex Mono, monospace", fontWeight: 500 }}>
-                  ₹{ltp.toLocaleString("en-IN")}
+                  {p.symbol.endsWith("USDT") ? "USDT " : "₹"}{ltp.toLocaleString("en-IN")}
                 </td>
                 <td style={{ fontFamily: "IBM Plex Mono, monospace", color: pnlPct >= 0 ? "var(--green)" : "var(--red)", fontSize: 11 }}>
                   {pnlPct >= 0 ? "▲" : "▼"} {Math.abs(pnlPct).toFixed(2)}%
                 </td>
                 <td style={{ fontFamily: "IBM Plex Mono, monospace", fontWeight: 600, color: pnl >= 0 ? "var(--green)" : "var(--red)" }}>
-                  {pnl >= 0 ? "+" : ""}₹{pnl.toFixed(0)}
+                  {pnl >= 0 ? "+" : ""}{p.symbol.endsWith("USDT") ? "USDT " : "₹"}{pnl.toFixed(0)}
                 </td>
                 <td style={{ color: pnlPct >= 0 ? "var(--green)" : "var(--red)", fontSize: 11 }}>
                   {pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(2)}%
                 </td>
                 <td style={{ fontFamily: "IBM Plex Mono, monospace", color: "var(--text2)", fontSize: 11 }}>
-                  ₹{(ltp * qty).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                  {p.symbol.endsWith("USDT") ? "USDT " : "₹"}{(ltp * qty).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
                 </td>
                 <td>
                   <span style={{ fontSize: 10, padding: "2px 7px", background: "var(--bg3)", borderRadius: 4, color: "var(--text3)" }}>

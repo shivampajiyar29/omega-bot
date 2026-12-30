@@ -1,4 +1,6 @@
 "use client";
+import { BASE_URL } from "@/lib/api";
+const apiFetch = (path: string, init?: RequestInit) => fetch(BASE_URL + path, { ...init, credentials: "include" });
 import { useState, useRef, useEffect } from "react";
 import { toast } from "sonner";
 
@@ -30,10 +32,12 @@ export default function AIPage() {
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length <= 1) return;
+    const el = messagesRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
   const send = async (text?: string) => {
@@ -45,7 +49,7 @@ export default function AIPage() {
     setLoading(true);
 
     try {
-      const res = await fetch("/api/v1/ai/chat", {
+      const res = await apiFetch("/api/v1/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: msg }),
@@ -66,22 +70,25 @@ export default function AIPage() {
 
   const generateStrategy = async () => {
     const desc = input.trim();
-    if (!desc) return;
+    if (!desc || loading) return;
     setInput("");
     setMessages((m) => [...m, { role: "user", content: `Generate a strategy for: ${desc}` }]);
     setLoading(true);
 
     try {
-      const res = await fetch("/api/v1/ai/generate-strategy", {
+      const res = await apiFetch("/api/v1/ai/generate-strategy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ description: desc }),
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       const strategyJson = JSON.stringify(data.strategy, null, 2);
       setMessages((m) => [...m, {
         role: "assistant",
-        content: `Here's a strategy based on your description:\n\n\`\`\`json\n${strategyJson}\n\`\`\`\n\n${data.explanation}`,
+        content: `Here's a strategy based on your description:\n\n\`\`\`json\n${strategyJson}\n\`\`\`\n\n${data.explanation ?? ""}`,
         type: "strategy",
       }]);
     } catch {
@@ -92,7 +99,7 @@ export default function AIPage() {
   };
 
   return (
-    <div style={{ maxWidth: 820, display: "flex", flexDirection: "column", height: "calc(100vh - 140px)" }}>
+    <div style={{ maxWidth: 820, display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
       {/* Header */}
       <div style={{ marginBottom: 16, flexShrink: 0 }}>
         <h1 style={{ fontFamily: "Syne, sans-serif", fontSize: 20, fontWeight: 700 }}>AI Assistant</h1>
@@ -102,7 +109,7 @@ export default function AIPage() {
       </div>
 
       {/* Messages */}
-      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12, paddingBottom: 8 }}>
+      <div ref={messagesRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12, paddingBottom: 8 }}>
         {messages.map((m, i) => (
           <div
             key={i}
@@ -140,7 +147,6 @@ export default function AIPage() {
           </div>
         )}
 
-        <div ref={bottomRef} />
       </div>
 
       {/* Suggestions */}

@@ -7,7 +7,7 @@ from typing import List, Optional
 from datetime import datetime, timedelta, timezone
 import logging
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ async def _mock_ohlcv(symbol: str, exchange: str, timeframe: str, limit: int) ->
         datetime.utcnow(),
     )
     return [{"t": b.timestamp.isoformat(), "o": b.open, "h": b.high,
-             "l": b.low, "c": b.close, "v": b.volume} for b in bars[-limit:]]
+             "l": b.low, "c": b.close, "v": b.volume, "source": "simulated"} for b in bars[-limit:]]
 
 
 MOCK_INDICES = [
@@ -112,7 +112,7 @@ async def get_ohlcv(
     timeframe: str = "15m",
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
-    limit: int = 200,
+    limit: int = Query(200, ge=1, le=1000),
 ):
     """Fetch OHLCV. Uses Binance for crypto symbols, mock data for others."""
     interval = _tf_to_binance(timeframe)
@@ -132,7 +132,7 @@ async def get_ohlcv(
         if data and isinstance(data, list):
             return [{
                 "t": datetime.fromtimestamp(k[0]/1000, tz=timezone.utc).isoformat(),
-                "o": float(k[1]), "h": float(k[2]),
+                "source": "binance", "o": float(k[1]), "h": float(k[2]),
                 "l": float(k[3]), "c": float(k[4]), "v": float(k[5]),
             } for k in data][-limit:]
 
@@ -148,14 +148,14 @@ async def get_quote(symbol: str, exchange: str = "NSE"):
         data = await _try_binance("/ticker/price", {"symbol": bsym})
         if data:
             return {"symbol": symbol, "exchange": "BINANCE",
-                    "price": float(data.get("price", 0)),
+                    "price": float(data.get("price", 0)), "source": "live",
                     "timestamp": datetime.now(timezone.utc).isoformat()}
 
-    # Mock fallback
-    from app.services.market_stream import get_price_from_redis
-    price = get_price_from_redis(symbol) or 2800.0
-    return {"symbol": symbol, "exchange": exchange, "price": price,
-            "timestamp": datetime.utcnow().isoformat()}
+    from app.services.market_stream import get_fresh_price
+    tick = get_fresh_price(symbol)
+    if not tick:
+        raise HTTPException(503, "No fresh quote")
+    return tick
 
 
 @router.get("/indices", response_model=List[dict])
@@ -170,7 +170,7 @@ async def get_indices():
             d = by_sym.get(p)
             if d:
                 result.append({
-                    "symbol": p, "name": p,
+                    "symbol": p, "name": p, "source": "live",
                     "price": float(d.get("lastPrice", 0)),
                     "change": float(d.get("priceChange", 0)),
                     "change_pct": float(d.get("priceChangePercent", 0)),
@@ -178,7 +178,7 @@ async def get_indices():
         if result:
             return result
 
-    return MOCK_INDICES
+    return [{**i, "source": "simulated"} for i in MOCK_INDICES]
 
 
 @router.get("/timeframes", response_model=List[dict])

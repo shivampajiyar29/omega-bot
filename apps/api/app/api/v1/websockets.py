@@ -48,7 +48,7 @@ async def market_feed(ws: WebSocket) -> None:
                 raw = await asyncio.wait_for(ws.receive_text(), timeout=0.1)
                 msg = json.loads(raw)
                 if msg.get("action") == "subscribe" and msg.get("symbols"):
-                    subscribed = [str(s).upper() for s in msg["symbols"]]
+                    subscribed = [str(s).upper() for s in msg["symbols"][:100] if str(s).upper() in market_stream.DEFAULT_SYMBOLS]
                 elif msg.get("action") == "unsubscribe" and msg.get("symbols"):
                     remove = {str(s).upper() for s in msg["symbols"]}
                     subscribed = [s for s in subscribed if s not in remove]
@@ -59,7 +59,7 @@ async def market_feed(ws: WebSocket) -> None:
 
             # Send latest tick for each subscribed symbol
             for sym in subscribed:
-                tick = market_stream.get_latest_price(sym)
+                tick = market_stream.get_fresh_price(sym)
                 if tick:
                     # Attach AI signal if available
                     from app.services.market_stream import _get_redis, AI_SIGNAL_KEY_FMT
@@ -74,6 +74,7 @@ async def market_feed(ws: WebSocket) -> None:
                         "symbol":    tick["symbol"],
                         "price":     tick["price"],
                         "exchange":  tick.get("exchange", "UNKNOWN"),
+                        "source": tick.get("source", "unknown"),
                         "timestamp": tick.get("timestamp", _now()),
                         "ai_signal": signal_data,
                     })

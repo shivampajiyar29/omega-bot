@@ -19,7 +19,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "OmegaBot"
     APP_ENV: str = "development"
     SECRET_KEY: str = "change-me-in-production"
-    DEBUG: bool = True
+    DEBUG: bool = False
+    ADMIN_PASSWORD: str = ""
 
     # ─── PostgreSQL (Aiven Cloud) ──────────────────────────────────────────────
     DATABASE_URL: str = "sqlite+aiosqlite:///./omegabot.db"
@@ -108,7 +109,7 @@ class Settings(BaseSettings):
 
     # ─── Trading Defaults ─────────────────────────────────────────────────────
     DEFAULT_TRADING_MODE: str = "paper"
-    DEFAULT_BROKER: str = "groww"
+    DEFAULT_BROKER: str = "mock"
     DEFAULT_MAX_DAILY_LOSS: float = 5000.0
     DEFAULT_MAX_TRADE_LOSS: float = 1000.0
     DEFAULT_MAX_POSITIONS: int = 10

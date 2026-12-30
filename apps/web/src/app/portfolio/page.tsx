@@ -19,19 +19,19 @@ export default function PortfolioPage() {
   const mn = vals.length ? Math.min(...vals) : 0;
   const mx = vals.length ? Math.max(...vals) : 1;
   const rng = mx - mn || 1;
-  const xs = vals.map((_, i) => (i / (vals.length - 1)) * W);
+  const xs = vals.map((_, i) => (i / Math.max(1, vals.length - 1)) * W);
   const ys = vals.map(v => H - ((v - mn) / rng) * (H - 16) - 8);
   const path = xs.map((x, i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${ys[i].toFixed(1)}`).join(" ");
   const fill = `${path} L${W} ${H} L0 ${H} Z`;
   const finalUp = vals.length ? vals[vals.length - 1] >= vals[0] : true;
 
-  const totalPnl = summary?.total_pnl ?? 0;
+  const totalPnl = summary?.unrealized_pnl ?? 0;
 
   return (
     <div style={{ maxWidth: 1000 }}>
       <div style={{ marginBottom: 20 }}>
         <h1 style={{ fontFamily: "Syne, sans-serif", fontSize: 20, fontWeight: 700 }}>Portfolio</h1>
-        <p style={{ color: "var(--text3)", fontSize: 11, marginTop: 3 }}>Paper trading account overview.</p>
+        <p style={{ color: "var(--text3)", fontSize: 11, marginTop: 3 }}>INR and USDT paper wallets are separate. Equity history reflects recorded INR fills.</p>
       </div>
       {isLoading && <div style={{ marginBottom: 12, color: "var(--text3)", fontSize: 12 }}>Loading...</div>}
       {error && <div style={{ marginBottom: 12, color: "var(--red)", fontSize: 12 }}>Failed to load portfolio</div>}
@@ -39,10 +39,10 @@ export default function PortfolioPage() {
       {/* Summary */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10, marginBottom: 16 }}>
         {[
-          { label: "Portfolio Value", value: `₹${(summary?.total_value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, change: null },
-          { label: "Unrealized P&L",  value: `+₹${totalPnl.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, change: "+2.4%", up: true },
-          { label: "Available Cash",  value: `₹${(summary?.cash ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, change: null },
-          { label: "Total Return",    value: `${(summary?.total_return_pct ?? 0) >= 0 ? "+" : ""}${(summary?.total_return_pct ?? 0).toFixed(2)}%`, change: "since start", up: (summary?.total_return_pct ?? 0) >= 0 },
+          { label: "INR Portfolio Value", value: `₹${(summary?.total_value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, change: null },
+          { label: "INR Unrealized P&L",  value: `${totalPnl >= 0 ? "+" : "-"}₹${Math.abs(totalPnl).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, change: null, up: totalPnl >= 0 },
+          { label: "INR Available Cash",  value: `₹${(summary?.cash ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, change: null },
+          { label: "INR Total Return",    value: `${(summary?.total_return_pct ?? 0) >= 0 ? "+" : ""}${(summary?.total_return_pct ?? 0).toFixed(2)}%`, change: "since start", up: (summary?.total_return_pct ?? 0) >= 0 },
         ].map((s) => (
           <div key={s.label} className="card">
             <div style={{ fontSize: 10, color: "var(--text3)", fontFamily: "Syne, sans-serif", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: 8 }}>{s.label}</div>
@@ -52,10 +52,13 @@ export default function PortfolioPage() {
         ))}
       </div>
 
+      {summary?.accounts?.USDT && <div className="card" style={{ marginBottom: 16, display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
+        {["total_value", "cash", "total_pnl"].map((k, i) => <div key={k}><div style={{ color: "var(--text3)", fontSize: 11 }}>{["USDT equity", "USDT cash", "USDT total P&L"][i]}</div><strong>{Number(summary.accounts.USDT[k]).toFixed(2)} USDT</strong></div>)}
+      </div>}
       {/* Equity curve */}
       <div className="card" style={{ marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-          <div style={{ fontFamily: "Syne, sans-serif", fontSize: 12, fontWeight: 600 }}>Equity Curve</div>
+          <div style={{ fontFamily: "Syne, sans-serif", fontSize: 12, fontWeight: 600 }}>INR Equity Curve</div>
           <div style={{ display: "flex", gap: 3 }}>
             {Object.keys(PERIODS).map((p) => (
               <button key={p} onClick={() => setPeriod(p)} style={{
@@ -90,7 +93,7 @@ export default function PortfolioPage() {
 
         {/* Allocation */}
         <div className="card">
-          <div style={{ fontFamily: "Syne, sans-serif", fontSize: 12, fontWeight: 600, marginBottom: 14 }}>Allocation</div>
+          <div style={{ fontFamily: "Syne, sans-serif", fontSize: 12, fontWeight: 600, marginBottom: 14 }}>INR Allocation</div>
           {allocation.map((a: any) => (
             <div key={a.name} style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5 }}>
@@ -115,10 +118,10 @@ export default function PortfolioPage() {
                   <td style={{ fontFamily: "Syne, sans-serif", fontWeight: 600 }}>{p.symbol}</td>
                   <td><span style={{ fontSize: 10, padding: "1px 6px", background: "var(--bg3)", borderRadius: 3, color: "var(--text3)" }}>{String(p.market_type ?? "").toUpperCase()}</span></td>
                   <td>{p.quantity}</td>
-                  <td style={{ fontFamily: "IBM Plex Mono, monospace", fontSize: 11 }}>₹{Number(p.avg_price ?? 0).toLocaleString("en-IN")}</td>
-                  <td style={{ fontFamily: "IBM Plex Mono, monospace", fontSize: 11 }}>₹{Number((p.current_price ?? p.avg_price) ?? 0).toLocaleString("en-IN")}</td>
+                  <td style={{ fontFamily: "IBM Plex Mono, monospace", fontSize: 11 }}>{p.symbol.endsWith("USDT") ? "USDT " : "₹"}{Number(p.avg_price ?? 0).toLocaleString("en-IN")}</td>
+                  <td style={{ fontFamily: "IBM Plex Mono, monospace", fontSize: 11 }}>{p.symbol.endsWith("USDT") ? "USDT " : "₹"}{Number((p.current_price ?? p.avg_price) ?? 0).toLocaleString("en-IN")}</td>
                   <td style={{ color: Number(p.unrealized_pnl ?? 0) >= 0 ? "var(--green)" : "var(--red)", fontFamily: "Syne, sans-serif", fontWeight: 600 }}>
-                    {Number(p.unrealized_pnl ?? 0) >= 0 ? "+" : ""}₹{Number(p.unrealized_pnl ?? 0).toFixed(0)}
+                    {Number(p.unrealized_pnl ?? 0) >= 0 ? "+" : ""}{p.symbol.endsWith("USDT") ? "USDT " : "₹"}{Number(p.unrealized_pnl ?? 0).toFixed(0)}
                   </td>
                 </tr>
               ))}

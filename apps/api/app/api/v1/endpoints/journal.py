@@ -42,6 +42,7 @@ class JournalCreate(BaseModel):
     strategy_name: Optional[str] = None
 
 
+@router.get("", include_in_schema=False)
 @router.get("/")
 async def list_journal(symbol: Optional[str] = None, limit: int = 50):
     data = _DEMO[:]
@@ -50,6 +51,7 @@ async def list_journal(symbol: Optional[str] = None, limit: int = 50):
     return data[:limit]
 
 
+@router.post("", status_code=201, include_in_schema=False)
 @router.post("/", status_code=201)
 async def create_entry(data: JournalCreate):
     import uuid

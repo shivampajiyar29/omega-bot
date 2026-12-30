@@ -127,33 +127,4 @@ async def _route_signal(
     """
     Route an incoming webhook signal to the bot manager or execution engine.
     """
-    action = action.lower().strip()
-
-    if action not in ("buy", "sell", "exit", "close_all", "long", "short"):
-        return {"processed": False, "message": f"Unknown action: {action}"}
-
-    # Map TradingView actions to internal actions
-    side_map = {"buy": "buy", "long": "buy", "sell": "sell", "short": "sell"}
-    side = side_map.get(action)
-
-    if action == "close_all":
-        # TODO: trigger kill switch
-        logger.warning(f"Webhook close_all from {source}")
-        return {"processed": True, "message": "Close all signal received"}
-
-    if action in ("exit",):
-        # TODO: find active position for symbol and close it
-        return {"processed": True, "message": f"Exit signal for {symbol} received"}
-
-    if side:
-        # TODO: route to active bot on this symbol, or place manual order
-        logger.info(f"Webhook order signal: {side.upper()} {quantity or 1} {symbol} @ {price}")
-        # from app.execution.bot_manager import bot_manager
-        # await bot_manager.process_signal(symbol, side, quantity, price, exchange)
-        return {
-            "processed": True,
-            "message":   f"Signal routed: {side.upper()} {symbol}",
-            "source":    source,
-        }
-
-    return {"processed": False, "message": "Signal could not be routed"}
+    raise HTTPException(501, "Webhook execution is not implemented; no order was placed")

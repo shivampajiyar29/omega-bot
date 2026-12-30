@@ -62,7 +62,7 @@ class TestPaperTradingFlow:
     @pytest.mark.asyncio
     async def test_position_pnl_updates_with_price(self, broker):
         await broker.place_order("RELIANCE", "buy", "market", 10)
-        pos_before = await broker.get_position("RELIANCE")
+        pnl_before = (await broker.get_position("RELIANCE")).unrealized_pnl
 
         # Simulate price increase
         broker.update_price("RELIANCE", 3000.00)
@@ -70,7 +70,7 @@ class TestPaperTradingFlow:
 
         assert pos_after.current_price == 3000.00
         assert pos_after.unrealized_pnl > 0, "P&L should be positive after price rise"
-        assert pos_after.unrealized_pnl > pos_before.unrealized_pnl
+        assert pos_after.unrealized_pnl > pnl_before
 
     @pytest.mark.asyncio
     async def test_sell_closes_position(self, broker):
@@ -197,7 +197,7 @@ class TestPaperTradingFlow:
         bars = []
         price = 2700.0
         for i in range(60):
-            price *= 1.003  # 0.3% per bar uptrend
+            price *= 0.997 if i < 35 else 1.006  # genuine crossover after warm-up
             bars.append(Bar(
                 timestamp=datetime.utcnow(),
                 open=price * 0.999, high=price * 1.002,
@@ -211,7 +211,7 @@ class TestPaperTradingFlow:
             if sig:
                 signals.append(sig)
 
-        # In a consistent uptrend, EMA crossover should signal long
+        # After a downtrend reverses, EMA crossover should signal long
         assert any(s == "long" for s in signals), \
             "EMA crossover must produce a long signal on an uptrend"
 

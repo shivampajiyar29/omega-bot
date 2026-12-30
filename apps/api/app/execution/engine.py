@@ -16,6 +16,8 @@ class RiskCheckFailed(Exception):
 
 class ExecutionEngine:
     def __init__(self, broker_name: str = "mock", broker_config: Dict = None, risk_config: Dict = None):
+        if broker_name != "mock":
+            raise ValueError("Live execution adapters are not enabled")
         self.broker_name = broker_name
         self._daily_pnl: float = 0.0
         self._prices: Dict[str, float] = {}
@@ -59,7 +61,7 @@ class ExecutionEngine:
         if order_value > self.risk_config.get("max_order_value", 50000):
             raise RiskCheckFailed(f"Order value {order_value:.0f} exceeds max {self.risk_config['max_order_value']:.0f}")
 
-        if abs(self._daily_pnl) >= self.risk_config.get("max_daily_loss", 5000):
+        if self._daily_pnl <= -self.risk_config.get("max_daily_loss", 5000):
             raise RiskCheckFailed("Daily loss limit reached")
 
         bl = [s.upper() for s in self.risk_config.get("symbol_blacklist", [])]

@@ -17,7 +17,6 @@ export default function TradingPage() {
 
   const [symbol, setSymbol]   = useState("BTCUSDT");
   const [qty, setQty]         = useState("0.001");
-  const [price, setPrice]     = useState("");
   const [scope, setScope]     = useState<"crypto" | "indian">("crypto");
 
   // Real API data
@@ -33,22 +32,23 @@ export default function TradingPage() {
 
   // Real-time price feed via WebSocket
   const allSymbols = [...SYMBOLS_CRYPTO, ...SYMBOLS_INDIAN];
-  const { prices, connected: wsConnected } = useMarketFeed({ symbols: allSymbols });
+  const { prices, sources, connected: wsConnected } = useMarketFeed({ symbols: allSymbols });
 
   const currentPrice = prices[symbol] ?? 0;
 
   // Calculate summary from real data
   const positions      = posData?.positions ?? [];
   const runningBots    = bots.filter((b: any) => b.status === "running");
-  const totalUnrealized = posData?.total_unrealized ?? 0;
+  const unit = scope === "crypto" ? "USDT" : "INR";
+  const account = posData?.accounts?.[unit];
+  const totalUnrealized = account?.unrealized_pnl ?? 0;
 
   const handleBuy = async () => {
-    if (!qty || parseFloat(qty) <= 0) { toast.error("Enter a valid quantity"); return; }
-    const p = price ? parseFloat(price) : undefined;
+    if (!Number.isFinite(Number(qty)) || Number(qty) <= 0) { toast.error("Enter a valid quantity"); return; }
     toast.loading(`Placing BUY ${qty} ${symbol}…`, { id: "order" });
     try {
       const result = await placeOrder.mutateAsync({
-        symbol, side: "buy", quantity: parseFloat(qty), price: p,
+        symbol, side: "buy", quantity: Number(qty),
       });
       if (result.success) {
         toast.success(result.message ?? `✅ BUY ${qty} ${symbol} @ ${result.fill_price?.toFixed(4)}`, { id: "order" });
@@ -61,12 +61,11 @@ export default function TradingPage() {
   };
 
   const handleSell = async () => {
-    if (!qty || parseFloat(qty) <= 0) { toast.error("Enter a valid quantity"); return; }
-    const p = price ? parseFloat(price) : undefined;
+    if (!Number.isFinite(Number(qty)) || Number(qty) <= 0) { toast.error("Enter a valid quantity"); return; }
     toast.loading(`Placing SELL ${qty} ${symbol}…`, { id: "order" });
     try {
       const result = await placeOrder.mutateAsync({
-        symbol, side: "sell", quantity: parseFloat(qty), price: p,
+        symbol, side: "sell", quantity: Number(qty),
       });
       if (result.success) {
         toast.success(result.message ?? `✅ SELL ${qty} ${symbol}`, { id: "order" });
@@ -82,7 +81,7 @@ export default function TradingPage() {
     try {
       await startBot.mutateAsync(botId);
       toast.success("Bot started");
-    } catch { toast.error("Failed to start bot"); }
+    } catch (err: any) { toast.error(err?.response?.data?.detail ?? "Failed to start bot"); }
   };
 
   const handleStopBot = async (botId: string) => {
@@ -100,13 +99,6 @@ export default function TradingPage() {
     } catch { toast.error("Kill switch failed"); }
   };
 
-  // Auto-fill price from live feed
-  useEffect(() => {
-    if (currentPrice > 0 && !price) {
-      // Don't auto-fill — let user decide
-    }
-  }, [currentPrice]);
-
   return (
     <div style={{ maxWidth: 1100 }}>
       {/* Header */}
@@ -118,8 +110,8 @@ export default function TradingPage() {
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
             <span style={{ width: 7, height: 7, borderRadius: "50%", background: wsConnected ? "var(--green)" : "var(--red)", display: "inline-block" }} />
             <span style={{ fontSize: 11, color: "var(--text3)" }}>
-              {wsConnected ? "WebSocket live" : "WebSocket offline"} ·{" "}
-              {aiSignals.length > 0 ? `${aiSignals.length} AI signals` : "No AI signals yet"}
+              {wsConnected ? "Market stream connected" : "WebSocket offline"} ·{" "}
+              {aiSignals.length > 0 ? `${aiSignals.length} advisory signals` : "No advisory signals yet"}
             </span>
           </div>
         </div>
@@ -143,10 +135,10 @@ export default function TradingPage() {
       {/* Summary stats — REAL data */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 16 }}>
         {[
-          { label: "Unrealized P&L",  value: `${totalUnrealized >= 0 ? "+" : ""}₹${totalUnrealized.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`, color: totalUnrealized >= 0 ? "var(--green)" : "var(--red)" },
+          { label: "Unrealized P&L (" + unit + ")",  value: `${totalUnrealized >= 0 ? "+" : ""}${unit} ${totalUnrealized.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`, color: totalUnrealized >= 0 ? "var(--green)" : "var(--red)" },
           { label: "Running Bots",    value: runningBots.length.toString(),  color: "var(--blue)" },
           { label: "Open Positions",  value: positions.length.toString(),     color: "var(--text)" },
-          { label: "Orders Today",    value: recentOrders.length.toString(),  color: "var(--text)" },
+          { label: "Recent Orders",    value: recentOrders.length.toString(),  color: "var(--text)" },
         ].map((s: any) => (
           <div key={s.label} style={{ background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: 10, padding: "12px 16px" }}>
             <div style={{ fontSize: 10, color: "var(--text3)", fontFamily: "Syne, sans-serif", textTransform: "uppercase", letterSpacing: "1px", marginBottom: 8 }}>{s.label}</div>
@@ -174,7 +166,7 @@ export default function TradingPage() {
                   <span style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, background: b.status === "running" ? "var(--green)" : b.status === "paused" ? "var(--amber)" : "var(--text3)" }} />
                   <div style={{ flex: 1 }}>
                     <div style={{ fontFamily: "Syne, sans-serif", fontWeight: 600, fontSize: 13 }}>{b.name}</div>
-                    <div style={{ fontSize: 10, color: "var(--text3)" }}>{b.symbol} · {b.trading_mode?.toUpperCase()} · {b.status?.toUpperCase()}</div>
+                    <div style={{ fontSize: 10, color: "var(--text3)" }}>{b.symbol} · {b.trading_mode?.toUpperCase()} · {b.status?.toUpperCase()}{b.status === "running" && !b.config?.last_bar ? " · awaiting completed bars" : ""}</div>
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6 }}>
@@ -200,11 +192,11 @@ export default function TradingPage() {
           {/* AI Signals */}
           <div style={{ background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: 10, padding: "14px 16px" }}>
             <div style={{ fontSize: 11, color: "var(--text3)", fontFamily: "Syne, sans-serif", textTransform: "uppercase", letterSpacing: "1px", marginBottom: 12 }}>
-              Live AI Signals
+              Advisory rule signals
             </div>
             {aiSignals.length === 0 ? (
               <div style={{ color: "var(--text3)", fontSize: 12, textAlign: "center", padding: 16 }}>
-                Waiting for AI signals… (market stream must be running)
+                Waiting for advisory signals… (market stream must be running)
               </div>
             ) : aiSignals.slice(0, 6).map((sig: any) => (
               <div key={sig.symbol} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border)" }}>
@@ -264,9 +256,9 @@ export default function TradingPage() {
             {/* Live price display */}
             {currentPrice > 0 && (
               <div style={{ padding: "8px 10px", background: "var(--bg3)", borderRadius: 6, marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ fontSize: 11, color: "var(--text3)", fontFamily: "Syne, sans-serif" }}>Live Price</span>
+                <span style={{ fontSize: 11, color: "var(--text3)", fontFamily: "Syne, sans-serif" }}>{sources[symbol] === "live" ? "Binance quote" : sources[symbol] === "simulated" ? "Simulated quote" : "Quote unavailable"}</span>
                 <span style={{ fontFamily: "IBM Plex Mono, monospace", fontWeight: 700, fontSize: 14, color: "var(--green)" }}>
-                  {scope === "indian" ? "₹" : "$"}{currentPrice.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                  {scope === "indian" ? "₹" : "USDT "}{currentPrice.toLocaleString(undefined, { maximumFractionDigits: 4 })}
                 </span>
               </div>
             )}
@@ -274,28 +266,23 @@ export default function TradingPage() {
             {/* Quantity */}
             <div style={{ marginBottom: 10 }}>
               <div style={{ fontSize: 10, color: "var(--text3)", fontFamily: "Syne, sans-serif", marginBottom: 4 }}>
-                Quantity {currentPrice > 0 && qty ? `(≈ ${scope === "indian" ? "₹" : "$"}${(parseFloat(qty) * currentPrice).toLocaleString(undefined, { maximumFractionDigits: 2 })})` : ""}
+                Quantity {currentPrice > 0 && qty ? `(≈ ${scope === "indian" ? "₹" : "USDT "}${(Number(qty) * currentPrice).toLocaleString(undefined, { maximumFractionDigits: 2 })})` : ""}
               </div>
-              <input value={qty} onChange={e => setQty(e.target.value)} type="number" placeholder={scope === "crypto" ? "0.001" : "10"}
+              <input value={qty} onChange={e => setQty(e.target.value)} type="number" min="0" step="any" placeholder={scope === "crypto" ? "0.001" : "10"}
                 style={{ width: "100%", background: "var(--bg3)", border: "1px solid var(--border2)", borderRadius: 6, padding: "7px 10px", color: "var(--text)", fontFamily: "IBM Plex Mono, monospace", fontSize: 12, outline: "none" }} />
             </div>
 
-            {/* Price (optional) */}
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 10, color: "var(--text3)", fontFamily: "Syne, sans-serif", marginBottom: 4 }}>Limit Price (blank = Market)</div>
-              <input value={price} onChange={e => setPrice(e.target.value)} type="number" placeholder={`Market (~${currentPrice > 0 ? currentPrice.toFixed(2) : "?"})`}
-                style={{ width: "100%", background: "var(--bg3)", border: "1px solid var(--border2)", borderRadius: 6, padding: "7px 10px", color: "var(--text)", fontFamily: "IBM Plex Mono, monospace", fontSize: 12, outline: "none" }} />
-            </div>
+            <p style={{ marginBottom: 12, fontSize: 11, color: "var(--text3)" }}>Market order · server quote · {unit}. Simulated fills, no real funds.</p>
 
             {/* BUY / SELL buttons */}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <button onClick={handleBuy} disabled={placeOrder.isPending}
+              <button onClick={handleBuy} disabled={placeOrder.isPending || !wsConnected || currentPrice <= 0}
                 style={{ padding: "10px", background: "rgba(0,212,160,0.12)", border: "1px solid rgba(0,212,160,0.4)", borderRadius: 6,
                   color: "var(--green)", fontFamily: "Syne, sans-serif", fontSize: 13, fontWeight: 700, cursor: "pointer",
                   opacity: placeOrder.isPending ? 0.6 : 1 }}>
                 {placeOrder.isPending ? "…" : "▲ BUY"}
               </button>
-              <button onClick={handleSell} disabled={placeOrder.isPending}
+              <button onClick={handleSell} disabled={placeOrder.isPending || !wsConnected || currentPrice <= 0}
                 style={{ padding: "10px", background: "rgba(255,71,87,0.12)", border: "1px solid rgba(255,71,87,0.4)", borderRadius: 6,
                   color: "var(--red)", fontFamily: "Syne, sans-serif", fontSize: 13, fontWeight: 700, cursor: "pointer",
                   opacity: placeOrder.isPending ? 0.6 : 1 }}>

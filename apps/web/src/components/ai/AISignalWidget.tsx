@@ -1,4 +1,6 @@
 "use client";
+import { BASE_URL } from "@/lib/api";
+const apiFetch = (path: string, init?: RequestInit) => fetch(BASE_URL + path, { ...init, credentials: "include" });
 import { useEffect, useState, useCallback } from "react";
 
 interface AISignal {
@@ -41,7 +43,7 @@ export function AISignalWidget({
     if (!symbol) return;
     setLoading(true);
     try {
-      const r = await fetch(
+      const r = await apiFetch(
         `/api/v1/ai-signal/quick/${symbol}?exchange=${exchange}&timeframe=${timeframe}`
       );
       if (r.ok) setSignal(await r.json());

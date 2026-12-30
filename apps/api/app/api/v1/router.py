@@ -22,10 +22,8 @@ from app.api.v1.endpoints.journal      import router as journal_router
 from app.api.v1.endpoints.screener     import router as screener_router
 from app.api.v1.endpoints.trading      import router as trading_router   # ← was missing!
 
-from app.api.v1.endpoints import (
-    orders as orders_router,
-    positions as positions_router,
-)
+from app.api.v1.endpoints.orders import router as orders_router
+from app.api.v1.endpoints.positions import router as positions_router
 
 from app.api.v1.websockets import router as ws_router
 

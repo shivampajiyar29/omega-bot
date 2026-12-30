@@ -34,7 +34,7 @@ export const useStore = create<AppState>()(
   persist(
     (set, get) => ({
       tradingMode: "paper",
-      setTradingMode: (mode) => set({ tradingMode: mode }),
+      setTradingMode: () => set({ tradingMode: "paper" }),
 
       connectorStatus: "connected",
       setConnectorStatus: (status) => set({ connectorStatus: status }),
@@ -84,8 +84,9 @@ export const useStore = create<AppState>()(
     }),
     {
       name: "omegabot-store",
+      merge: (persisted, current) => ({ ...current, ...(persisted as Partial<AppState>), tradingMode: "paper" }),
       partialize: (state) => ({
-        tradingMode: state.tradingMode,
+        tradingMode: "paper",
         enabledModules: state.enabledModules,
         sidebarCollapsed: state.sidebarCollapsed,
         activeConnector: state.activeConnector,

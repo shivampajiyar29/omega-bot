@@ -124,8 +124,10 @@ async def update_broker_config(name: str, config: dict, db: AsyncSession = Depen
     c = result.scalar_one_or_none()
     if not c:
         raise HTTPException(status_code=404, detail="Connector not found")
-    # NOTE: In production, encrypt sensitive fields before storing
-    c.config = config
+    # Do not persist broker API credentials in plaintext.
+    if name != "mock":
+        raise HTTPException(409, "Broker credential storage is disabled in paper-only mode")
+    c.config = {k: v for k, v in config.items() if k in ("initial_capital", "slippage_pct", "commission_pct", "fill_delay_ms")}
     c.status = ConnectorStatus.DISCONNECTED  # Needs re-test after config change
     await db.commit()
     return {"name": name, "config_updated": True}

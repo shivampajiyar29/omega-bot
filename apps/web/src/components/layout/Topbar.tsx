@@ -1,13 +1,17 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { useStore } from "@/store/useStore";
-import { useKillAllBots } from "@/hooks/useApi";
+import { useKillAllBots, useRiskDashboard } from "@/hooks/useApi";
 import { Power, Bell, Search, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { api, BASE_URL } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
 
 export function Topbar() {
   const { tradingMode, setTradingMode, connectorStatus } = useStore();
   const killAll = useKillAllBots();
+  const { data: risk } = useRiskDashboard();
+  const qc = useQueryClient();
   const [marketScope, setMarketScope] = useState<"all" | "indian" | "crypto" | "american">("crypto");
 
   useEffect(() => {
@@ -18,10 +22,17 @@ export function Topbar() {
   }, []);
 
   const handleKillSwitch = async () => {
-    if (confirm("⚠️  Stop ALL active bots immediately? This will cancel pending orders and close all automated positions.")) {
+    if (risk?.kill_switch_active) {
+      if (!confirm("Unlock paper entries? Bots will remain stopped.")) return;
+      try { await api.post("/bots/resume-trading"); await qc.invalidateQueries({ queryKey: ["risk"] }); toast.success("Paper trading unlocked"); }
+      catch { toast.error("Could not unlock trading"); }
+      return;
+    }
+    if (confirm("Stop all bots and block new paper buys? Existing positions remain open; manual exits are allowed.")) {
       killAll.mutate(undefined, {
         onSuccess: () => {
-          toast.success("Kill Switch Activated: All bots stopped.");
+          void qc.invalidateQueries({ queryKey: ["risk"] });
+          toast.success("Emergency stop active. All bots stopped.");
         },
         onError: (err: any) => {
           toast.error("Failed to execute Kill Switch. Manual intervention required.");
@@ -85,42 +96,8 @@ export function Topbar() {
         {connectorStatus === "connected" ? "MOCK CONNECTED" : "DISCONNECTED"}
       </div>
 
-      {/* Mode toggle */}
-      <div
-        style={{
-          display: "flex", background: "var(--bg3)",
-          border: "1px solid var(--border)", borderRadius: 6, padding: 3, gap: 2,
-        }}
-      >
-        {(["paper", "live"] as const).map((m) => (
-          <button
-            key={m}
-            onClick={() => {
-              if (m === "live" && !confirm("Switch to LIVE trading mode? Real orders will be placed.")) return;
-              setTradingMode(m);
-            }}
-            style={{
-              padding: "4px 13px",
-              borderRadius: 4,
-              fontFamily: "IBM Plex Mono, monospace",
-              fontSize: 11, fontWeight: 500,
-              border: "none", cursor: "pointer",
-              transition: "all 0.12s",
-              background:
-                tradingMode === m
-                  ? m === "paper"
-                    ? "var(--amber)"
-                    : "var(--red)"
-                  : "transparent",
-              color:
-                tradingMode === m
-                  ? m === "paper" ? "#0a0b0e" : "#fff"
-                  : "var(--text2)",
-            }}
-          >
-            {m.toUpperCase()}
-          </button>
-        ))}
+      <div style={{ padding: "6px 10px", color: "var(--amber)", border: "1px solid var(--border)", borderRadius: 6, fontSize: 11 }}>
+        PAPER ONLY
       </div>
 
       {/* Global Market Scope */}
@@ -179,7 +156,7 @@ export function Topbar() {
         }}
       >
         <Power size={13} />
-        KILL ALL
+        {risk?.kill_switch_active ? "UNLOCK PAPER" : "KILL ALL"}
       </button>
 
       {/* Alerts bell */}
@@ -203,6 +180,10 @@ export function Topbar() {
         />
       </button>
 
+      <button onClick={async () => {
+        try { await fetch(BASE_URL + "/api/auth/logout", { method: "POST", credentials: "include" }); window.location.reload(); }
+        catch { toast.error("Logout failed"); }
+      }} style={{ fontSize: 10, color: "var(--text3)" }}>Sign out</button>
       {/* Avatar */}
       <div
         style={{

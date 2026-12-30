@@ -19,20 +19,8 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
-    beat_schedule={
-        "omegabot-fetch-market-data": {
-            "task": "omegabot.fetch_market_data",
-            "schedule": timedelta(seconds=2),
-        },
-        "omegabot-run-ai-strategy": {
-            "task": "omegabot.run_ai_strategy",
-            "schedule": timedelta(seconds=5),
-        },
-        "omegabot-execute-trades": {
-            "task": "omegabot.execute_trades",
-            "schedule": timedelta(seconds=5),
-        },
-    },
+    beat_schedule={},  # API owns market data and paper execution.
+
 )
 
 celery_app.autodiscover_tasks(["app.worker"])

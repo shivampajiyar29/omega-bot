@@ -4,12 +4,13 @@
  */
 import axios from "axios";
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+export const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export const api = axios.create({
   baseURL: `${BASE_URL}/api/v1`,
   headers: { "Content-Type": "application/json" },
   timeout: 30_000,
+  withCredentials: true,
 });
 
 // ─── Types ─────────────────────────────────────────────────────────────────
@@ -311,7 +312,14 @@ export interface TradeResult {
   error?: string;
 }
 
+export interface PaperAccount {
+  currency: string; cash: number; initial_capital: number; total_value: number;
+  unrealized_pnl: number; realized_pnl: number; total_pnl: number;
+  positions_value: number; open_positions: number; total_return_pct: number;
+}
+
 export interface PositionSummary {
+  accounts: Record<string, PaperAccount>;
   positions: Array<{
     symbol: string;
     side: string;
@@ -321,7 +329,8 @@ export interface PositionSummary {
     unrealized_pnl: number;
     realized_pnl: number;
     pnl_pct: number;
-    trading_mode: string;
+    currency: string;
+    trading_mode?: string;
   }>;
   total_unrealized: number;
   total_invested: number;

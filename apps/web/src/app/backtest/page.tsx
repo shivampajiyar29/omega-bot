@@ -85,6 +85,7 @@ export default function BacktestPage() {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
         <div>
           <h1 style={{ fontFamily: "Syne, sans-serif", fontSize: 20, fontWeight: 700 }}>Backtester</h1>
+          <p style={{ fontSize: 11, color: "var(--amber)", marginTop: 4 }}>Demo backtests use synthetic historical data, not verified market performance.</p>
           <p style={{ color: "var(--text3)", fontSize: 11, marginTop: 3 }}>Test strategies on historical data before trading live.</p>
         </div>
         <div style={{ display: "flex", background: "var(--bg3)", border: "1px solid var(--border)", borderRadius: 6, padding: 3, gap: 2 }}>

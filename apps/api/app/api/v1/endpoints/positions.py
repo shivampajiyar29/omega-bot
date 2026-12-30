@@ -36,37 +36,28 @@ async def get_position(position_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.post("/{position_id}/close", response_model=dict)
 async def close_position(position_id: str, db: AsyncSession = Depends(get_db)):
-    """
-    Mark a position as closed (for paper trading reconciliation).
-    In live mode, closing happens via order fills automatically.
-    """
+    from app.models.models import TradingMode
+    from app.services.paper_trading import place_paper_order, PaperOrderError
     p = await db.get(Position, position_id)
     if not p:
-        raise HTTPException(status_code=404, detail="Position not found")
-    if not p.is_open:
-        raise HTTPException(status_code=400, detail="Position already closed")
-
-    p.is_open = False
-    p.closed_at = datetime.utcnow()
-    await db.commit()
-    return {"closed": True, "position_id": position_id}
+        raise HTTPException(404, "Position not found")
+    if not p.is_open or p.trading_mode != TradingMode.PAPER:
+        raise HTTPException(409, "Only open paper positions can be closed")
+    symbol, qty = p.symbol, p.quantity
+    await db.rollback()
+    try:
+        order = await place_paper_order(symbol, "sell", qty, position_id=position_id)
+    except PaperOrderError as exc:
+        raise HTTPException(409, str(exc))
+    return {"closed": True, "position_id": position_id, "order_id": order.id}
 
 
 @router.get("/summary/pnl", response_model=dict)
 async def get_pnl_summary(db: AsyncSession = Depends(get_db)):
-    """Aggregate P&L across all open positions."""
-    result = await db.execute(select(Position).where(Position.is_open))
-    positions = result.scalars().all()
-
-    unrealized = sum(p.unrealized_pnl or 0.0 for p in positions)
-    realized = sum(p.realized_pnl for p in positions)
-
-    return {
-        "open_count":      len(positions),
-        "unrealized_pnl":  round(unrealized, 2),
-        "realized_pnl":    round(realized, 2),
-        "total_pnl":       round(unrealized + realized, 2),
-    }
+    from app.services.paper_account import accounts_for
+    from app.services.paper_trading import paper_positions
+    accounts = accounts_for(await paper_positions(db))
+    return {**accounts["INR"], "open_count": accounts["INR"]["open_positions"], "accounts": accounts}
 
 
 def _p(p: Position) -> dict:

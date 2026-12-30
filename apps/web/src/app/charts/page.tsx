@@ -178,6 +178,7 @@ export default function ChartsPage() {
           <span style={{ color: "var(--text3)" }}>C</span><span style={{ color: isUp ? "var(--green)" : "var(--red)", fontWeight: 600 }}>{safeBar?.close?.toFixed(2)}</span>
         </div>
       </div>
+      {ohlcv.length > 0 && <div style={{ marginBottom: 8, color: "var(--text3)", fontSize: 12 }}>{ohlcv[0]?.source === "binance" ? "Binance historical candles" : "Simulated historical candles — demo data"}</div>}
       {isLoading && <div style={{ marginBottom: 8, color: "var(--text3)", fontSize: 12 }}>Loading...</div>}
       {error && <div style={{ marginBottom: 8, color: "var(--red)", fontSize: 12 }}>Failed to load chart data</div>}
 

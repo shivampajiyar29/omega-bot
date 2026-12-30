@@ -1,6 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { toast } from "sonner";
+import { api } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRiskDashboard, useRiskEvents, useRiskProfile } from "@/hooks/useApi";
 
 export default function RiskPage() {
@@ -23,20 +25,45 @@ export default function RiskPage() {
     duplicate_order_protection: true,
     time_window_filter: true,
   });
+  const qc = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!riskProfile) return;
+    setProfile(p => ({ ...p, max_daily_loss: riskProfile.max_daily_loss, max_positions: riskProfile.max_open_positions,
+      max_order_value: riskProfile.max_order_value, max_margin_pct: riskProfile.max_margin_pct,
+      blacklist: (riskProfile.symbol_blacklist ?? []).join(", ") }));
+  }, [riskProfile]);
   const RISK_METRICS = [
-    { label: "Daily Loss Used", current: Math.abs(Number(riskDash?.daily_pnl ?? 0)), limit: Number(riskDash?.daily_loss_limit ?? 5000), unit: "₹", color: "var(--green)", pct: Number(riskDash?.daily_loss_used_pct ?? 0) },
-    { label: "Margin Used", current: Number(riskDash?.margin_used_pct ?? 0), limit: Number(riskDash?.max_margin_pct ?? 80), unit: "%", color: "var(--amber)", pct: Number(riskDash?.margin_used_pct ?? 0) },
-    { label: "Open Positions", current: Number(riskDash?.open_positions ?? 0), limit: Number(riskDash?.max_positions ?? 10), unit: "", color: "var(--blue)", pct: Number(riskDash?.positions_used_pct ?? 0) },
-    { label: "Order Value Today", current: Number(riskProfile?.max_order_value ?? 0), limit: Number(riskProfile?.max_order_value ?? 0), unit: "₹", color: "var(--purple)", pct: 100 },
+    { label: "INR Loss Used", current: Math.max(0, -Number(riskDash?.daily_pnl ?? 0)), limit: Number(riskDash?.daily_loss_limit ?? 5000), unit: "₹", color: "var(--green)", pct: Number(riskDash?.daily_loss_used_pct ?? 0) },
+    { label: "INR Paper Exposure", current: Number(riskDash?.margin_used_pct ?? 0), limit: Number(riskDash?.max_margin_pct ?? 80), unit: "%", color: "var(--amber)", pct: Number(riskDash?.margin_used_pct ?? 0) },
+    { label: "INR Open Positions", current: Number(riskDash?.open_positions ?? 0), limit: Number(riskDash?.max_positions ?? 10), unit: "", color: "var(--blue)", pct: Number(riskDash?.positions_used_pct ?? 0) },
   ];
-
-  const update = (k: string, v: unknown) => setProfile((p) => ({ ...p, [k]: v }));
-  const save = () => toast.success("Risk profile saved");
-  const triggerKill = () => {
-    if (confirm("⚠️  Activate kill switch? This will immediately stop ALL bots.")) {
-      update("kill_switch", true);
-      toast.error("Kill switch activated — all bots stopped");
-    }
+  const update = (k: string, v: unknown) => setProfile(p => ({ ...p, [k]: v }));
+  const save = async () => {
+    setSaving(true);
+    try {
+      const { data } = await api.post("/risk/profiles", {
+        name: "Paper profile " + new Date().toISOString(),
+        max_daily_loss: profile.max_daily_loss, max_trade_loss: 1000,
+        max_open_positions: profile.max_positions, max_order_value: profile.max_order_value,
+        max_margin_pct: profile.max_margin_pct, allowed_hours_start: null, allowed_hours_end: null,
+        symbol_blacklist: profile.blacklist.split(",").map(s => s.trim().toUpperCase()).filter(Boolean),
+      });
+      await api.post("/risk/profiles/" + data.id + "/activate");
+      await qc.invalidateQueries({ queryKey: ["risk"] });
+      toast.success("Paper risk profile activated");
+    } catch { toast.error("Risk profile could not be saved"); }
+    finally { setSaving(false); }
+  };
+  const triggerKill = async () => {
+    const stopped = riskDash?.kill_switch_active;
+    if (!confirm(stopped ? "Unlock paper entries? Bots remain stopped." : "Stop bots and block buys? Manual exits remain allowed.")) return;
+    try {
+      await api.post(stopped ? "/bots/resume-trading" : "/bots/kill-all");
+      await qc.invalidateQueries({ queryKey: ["risk"] });
+      await qc.invalidateQueries({ queryKey: ["bots"] });
+      toast.success(stopped ? "Paper entries unlocked" : "Emergency stop active");
+    } catch { toast.error("Emergency control failed"); }
   };
 
   return (
@@ -44,14 +71,14 @@ export default function RiskPage() {
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ fontFamily: "Syne, sans-serif", fontSize: 20, fontWeight: 700 }}>Risk Center</h1>
         <p style={{ color: "var(--text3)", fontSize: 11, marginTop: 3 }}>
-          Monitor live risk exposure and configure guardrails.
+          Monitor INR paper risk exposure and tighten entry limits. USDT uses separate limits.
         </p>
       </div>
       {isLoading && <div style={{ marginBottom: 12, color: "var(--text3)", fontSize: 12 }}>Loading...</div>}
       {error && <div style={{ marginBottom: 12, color: "var(--red)", fontSize: 12 }}>Failed to load risk data</div>}
 
       {/* Live risk meters */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 20 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 20 }}>
         {RISK_METRICS.map((m) => (
           <div key={m.label} className="card">
             <div style={{ fontSize: 10, color: "var(--text3)", fontFamily: "Syne, sans-serif", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: 8 }}>{m.label}</div>
@@ -82,34 +109,17 @@ export default function RiskPage() {
             onClick={triggerKill}
             style={{
               width: "100%", padding: "12px",
-              background: profile.kill_switch ? "var(--red)" : "rgba(255,71,87,0.08)",
+              background: riskDash?.kill_switch_active ? "var(--red)" : "rgba(255,71,87,0.08)",
               border: "2px solid rgba(255,71,87,0.4)", borderRadius: 8,
-              color: profile.kill_switch ? "#fff" : "var(--red)",
+              color: riskDash?.kill_switch_active ? "#fff" : "var(--red)",
               fontFamily: "Syne, sans-serif", fontSize: 14, fontWeight: 700,
               cursor: "pointer", marginBottom: 16, letterSpacing: "0.5px",
             }}
           >
-            ⊘ KILL ALL BOTS
+            {riskDash?.kill_switch_active ? "UNLOCK PAPER ENTRIES" : "⊘ STOP ALL BOTS"}
           </button>
 
-          {/* Guard toggles */}
-          {[
-            { key: "max_loss_guard", label: "Max Loss Guard", desc: "Stop bot if trade loss exceeds max_trade_loss" },
-            { key: "margin_guard", label: "Margin Guard", desc: "Block orders if margin exceeds limit" },
-            { key: "duplicate_order_protection", label: "Duplicate Order Protection", desc: "Prevent identical orders within 1 minute" },
-            { key: "time_window_filter", label: "Trading Hours Filter", desc: "Only place orders in allowed time window" },
-          ].map((g) => (
-            <div key={g.key} style={{ display: "flex", alignItems: "center", gap: 12, paddingBottom: 12, marginBottom: 12, borderBottom: "1px solid var(--border)" }}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontFamily: "Syne, sans-serif", fontSize: 12, fontWeight: 500 }}>{g.label}</div>
-                <div style={{ fontSize: 10, color: "var(--text3)", marginTop: 2 }}>{g.desc}</div>
-              </div>
-              <label className="toggle-wrap">
-                <input type="checkbox" checked={profile[g.key as keyof typeof profile] as boolean} onChange={() => update(g.key, !profile[g.key as keyof typeof profile])} />
-                <span className="toggle-slider" />
-              </label>
-            </div>
-          ))}
+          <p style={{ color: "var(--text3)", fontSize: 12 }}>The server enforces cash, order value, symbol restrictions, position count, exposure and daily loss limits for new buys. Manual exits remain available.</p>
         </div>
 
         {/* Limits config */}
@@ -118,9 +128,6 @@ export default function RiskPage() {
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <Field label="Max Daily Loss (₹)">
               <input type="number" value={profile.max_daily_loss} onChange={(e) => update("max_daily_loss", +e.target.value)} style={inputSt} />
-            </Field>
-            <Field label="Max Trade Loss (₹)">
-              <input type="number" value={profile.max_trade_loss} onChange={(e) => update("max_trade_loss", +e.target.value)} style={inputSt} />
             </Field>
             <Field label="Max Open Positions">
               <input type="number" value={profile.max_positions} onChange={(e) => update("max_positions", +e.target.value)} style={inputSt} />
@@ -133,21 +140,12 @@ export default function RiskPage() {
             </Field>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
-            <Field label="Start Time">
-              <input type="time" value={profile.start_time} onChange={(e) => update("start_time", e.target.value)} style={inputSt} />
-            </Field>
-            <Field label="End Time">
-              <input type="time" value={profile.end_time} onChange={(e) => update("end_time", e.target.value)} style={inputSt} />
-            </Field>
-          </div>
-
           <Field label="Symbol Blacklist (comma-separated)" style={{ marginTop: 10 }}>
             <input placeholder="SYMBOL1, SYMBOL2" value={profile.blacklist} onChange={(e) => update("blacklist", e.target.value)} style={inputSt} />
           </Field>
 
-          <button onClick={save} style={{ marginTop: 14, width: "100%", padding: "9px", background: "var(--blue)", border: "none", borderRadius: 7, color: "#fff", fontFamily: "Syne, sans-serif", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
-            Save Risk Profile
+          <button onClick={save} disabled={saving} style={{ marginTop: 14, width: "100%", padding: "9px", background: "var(--blue)", border: "none", borderRadius: 7, color: "#fff", fontFamily: "Syne, sans-serif", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+            {saving ? "Saving…" : "Activate Risk Profile"}
           </button>
         </div>
       </div>

@@ -17,82 +17,22 @@ router = APIRouter()
 
 @router.get("/summary", response_model=Dict[str, Any])
 async def get_dashboard_summary(db: AsyncSession = Depends(get_db)):
-    """
-    Real-time dashboard summary from DB + live Redis prices.
-    """
-    from app.services.market_stream import get_latest_price
-
-    # Active bots
-    active_bots = (await db.execute(
-        select(func.count(Bot.id)).where(Bot.status == BotStatus.RUNNING)
-    )).scalar() or 0
-
-    # Open positions with live prices
-    positions = (await db.execute(
-        select(Position).where(Position.is_open)
-    )).scalars().all()
-
-    total_unrealized = 0.0
-    positions_value  = 0.0
-    for p in positions:
-        tick = get_latest_price(p.symbol)
-        cur  = float(tick["price"]) if tick else float(p.current_price or p.avg_price)
-        p.current_price  = cur
-        p.unrealized_pnl = (cur - float(p.avg_price)) * float(p.quantity)
-        positions_value  += cur * float(p.quantity)
-        total_unrealized += float(p.unrealized_pnl)
-
-    # Commit mark-to-market updates
-    if positions:
-        await db.commit()
-
-    # Today's orders
-    today_start = datetime.combine(date.today(), datetime.min.time())
-    orders_today = (await db.execute(
-        select(func.count(Order.id)).where(Order.placed_at >= today_start)
-    )).scalar() or 0
-
-    # Unread alerts
-    unread_alerts = (await db.execute(
-        select(func.count(Alert.id)).where(Alert.is_read.is_(False))
-    )).scalar() or 0
-
-    # Cash from latest portfolio snapshot
-    snap = (await db.execute(
-        select(PortfolioSnapshot).order_by(PortfolioSnapshot.date.desc()).limit(1)
-    )).scalars().first()
-    cash = float(snap.cash) if snap else 1_000_000.0
-    total_pnl = float(snap.total_pnl or 0) if snap else 0.0
-
-    # Realized P&L today from fills
-    from app.models.models import Fill
-    (await db.execute(
-        select(func.sum(Fill.price * Fill.quantity)).where(Fill.filled_at >= today_start)
-    )).scalar() or 0.0
-
-    total_value = cash + positions_value
-
-    # Trading mode from settings
-    from app.models.models import AppSetting
-    mode_row = (await db.execute(
-        select(AppSetting).where(AppSetting.key == "trading_mode")
-    )).scalars().first()
-    trading_mode = mode_row.value if mode_row else "paper"
-
-    return {
-        "active_bots":       active_bots,
-        "open_positions":    len(positions),
-        "orders_today":      orders_today,
-        "unread_alerts":     unread_alerts,
-        "unrealized_pnl":    round(total_unrealized, 2),
-        "realized_pnl_today":round(total_pnl, 2),
-        "total_pnl_today":   round(total_unrealized + total_pnl, 2),
-        "portfolio_value":   round(total_value, 2),
-        "cash":              round(cash, 2),
-        "positions_value":   round(positions_value, 2),
-        "trading_mode":      trading_mode,
-        "timestamp":         datetime.utcnow().isoformat(),
-    }
+    from app.models.models import TradingMode
+    from app.services.paper_trading import paper_positions, daily_realized, now
+    from app.services.paper_account import accounts_for
+    accounts = accounts_for(await paper_positions(db))
+    a = accounts["INR"]
+    today = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    daily = await daily_realized(db, "INR")
+    active = (await db.execute(select(func.count(Bot.id)).where(
+        Bot.status == BotStatus.RUNNING, Bot.trading_mode == TradingMode.PAPER))).scalar() or 0
+    orders = (await db.execute(select(func.count(Order.id)).where(
+        Order.placed_at >= today, Order.trading_mode == TradingMode.PAPER))).scalar() or 0
+    alerts = (await db.execute(select(func.count(Alert.id)).where(Alert.is_read.is_(False)))).scalar() or 0
+    return {**a, "active_bots": active, "orders_today": orders, "unread_alerts": alerts,
+            "portfolio_value": a["total_value"], "realized_pnl_today": daily,
+            "total_pnl_today": daily + a["unrealized_pnl"], "trading_mode": "paper",
+            "accounts": accounts, "timestamp": now().isoformat()}
 
 
 @router.get("/market-overview")
@@ -101,7 +41,7 @@ async def get_market_overview(
     db: AsyncSession = Depends(get_db),
 ):
     """Real market data from Redis (populated by market_stream)."""
-    from app.services.market_stream import get_latest_price, DEFAULT_SYMBOLS, CRYPTO_SYMBOLS
+    from app.services.market_stream import get_fresh_price, DEFAULT_SYMBOLS, CRYPTO_SYMBOLS
 
     out = []
     scopes = set()
@@ -117,14 +57,15 @@ async def get_market_overview(
         if not is_crypto and "indian" not in scopes:
             continue
 
-        tick = get_latest_price(sym)
+        tick = get_fresh_price(sym)
         if tick:
             out.append({
                 "sym":      sym,
                 "price":    tick["price"],
                 "exchange": tick.get("exchange", "MOCK"),
                 "market":   "crypto" if is_crypto else "indian",
-                "source":   "live",
+                "source":   tick.get("source", "unknown"),
+                "symbol": sym,
             })
 
     # Add Binance 24h change if possible
@@ -137,7 +78,7 @@ async def get_market_overview(
                     by_sym = {d["symbol"]: d for d in ticker_data}
                     for item in out:
                         d = by_sym.get(item["sym"])
-                        if d:
+                        if d and item["source"] == "live":
                             item["chg"]  = float(d.get("priceChange", 0))
                             item["pct"]  = float(d.get("priceChangePercent", 0))
     except Exception:

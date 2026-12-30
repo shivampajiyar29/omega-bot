@@ -32,6 +32,7 @@ class SettingUpdate(BaseModel):
     description: str = ""
 
 
+@router.get("", response_model=Dict[str, Any], include_in_schema=False)
 @router.get("/", response_model=Dict[str, Any])
 async def get_all_settings(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(AppSetting))
@@ -52,6 +53,7 @@ async def get_setting(key: str, db: AsyncSession = Depends(get_db)):
 
 @router.patch("/{key}", response_model=dict)
 async def update_setting(key: str, data: SettingUpdate, db: AsyncSession = Depends(get_db)):
+    _check_setting(key, data.value)
     s = await db.get(AppSetting, key)
     if s:
         s.value = data.value
@@ -68,6 +70,8 @@ async def update_setting(key: str, data: SettingUpdate, db: AsyncSession = Depen
 async def update_bulk(settings: Dict[str, Any], db: AsyncSession = Depends(get_db)):
     """Update multiple settings in one call."""
     for key, value in settings.items():
+        _check_setting(key, value)
+    for key, value in settings.items():
         s = await db.get(AppSetting, key)
         if s:
             s.value = value
@@ -80,8 +84,18 @@ async def update_bulk(settings: Dict[str, Any], db: AsyncSession = Depends(get_d
 @router.delete("/{key}", response_model=dict)
 async def reset_setting(key: str, db: AsyncSession = Depends(get_db)):
     """Reset a setting to its default value."""
+    if key == "paper_kill_switch":
+        raise HTTPException(403, "Use resume-trading")
     s = await db.get(AppSetting, key)
     if s:
         await db.delete(s)
         await db.commit()
     return {"key": key, "reset": True, "default": DEFAULTS.get(key)}
+
+def _check_setting(key, value):
+    if key == "paper_kill_switch":
+        raise HTTPException(403, "Use the emergency stop controls")
+    if key == "trading_mode" and value != "paper":
+        raise HTTPException(422, "Live trading is disabled")
+    if key == "initial_capital":
+        raise HTTPException(422, "Paper wallet capital is fixed")

@@ -20,6 +20,7 @@ class SymbolAdd(BaseModel):
     market_type: str = "equity"
 
 
+@router.get("", response_model=dict, include_in_schema=False)
 @router.get("/", response_model=dict)
 async def get_default_watchlist(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Watchlist).where(Watchlist.is_default).limit(1))
@@ -106,6 +107,7 @@ async def remove_symbol(symbol: str, db: AsyncSession = Depends(get_db)):
     return {"removed": removed, "symbol": symbol.upper()}
 
 
+@router.post("", response_model=dict, status_code=201, include_in_schema=False)
 @router.post("/", response_model=dict, status_code=201)
 async def create_watchlist(name: str, db: AsyncSession = Depends(get_db)):
     wl = Watchlist(id=str(uuid.uuid4()), name=name, is_default=False)

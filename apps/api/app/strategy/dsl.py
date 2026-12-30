@@ -27,6 +27,7 @@ class RuleGroup(BaseModel):
 
 
 class EntryRules(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     long: Optional[RuleGroup] = None
     short: Optional[RuleGroup] = None
 

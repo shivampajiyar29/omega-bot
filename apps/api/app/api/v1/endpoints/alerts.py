@@ -31,7 +31,7 @@ async def list_alerts(
 ):
     q = select(Alert).order_by(Alert.created_at.desc()).limit(limit)
     if unread_only:
-        q = q.where(not Alert.is_read)
+        q = q.where(Alert.is_read.is_(False))
     if level:
         try:
             q = q.where(Alert.level == AlertLevel(level))

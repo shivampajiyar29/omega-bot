@@ -1,4 +1,6 @@
 "use client";
+import { BASE_URL } from "@/lib/api";
+const apiFetch = (path: string, init?: RequestInit) => fetch(BASE_URL + path, { ...init, credentials: "include" });
 import { useState, useEffect, useCallback } from "react";
 
 const SIG: Record<string,{color:string,bg:string,icon:string}> = {
@@ -18,7 +20,7 @@ export default function ScreenerPage() {
   const scan = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await fetch(`/api/v1/screener/scan?timeframe=${tf}&limit=14`);
+      const r = await apiFetch(`/api/v1/screener/scan?timeframe=${tf}&limit=14`);
       const data: any[] = await r.json();
       setResults(data);
       setLastScan(new Date().toLocaleTimeString());

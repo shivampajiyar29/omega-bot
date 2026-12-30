@@ -104,6 +104,7 @@ def _eval_condition(cond: Dict, computed: Dict[str, pd.Series], i: int) -> bool:
     left = _get_value(cond.get("left", {}), computed, i)
     right = _get_value(cond.get("right", {}), computed, i)
     op = cond.get("operator", "gt")
+    op = {"greater_than": "gt", "less_than": "lt", "greater_than_or_equal": "gte", "less_than_or_equal": "lte", "equals": "eq"}.get(op, op)
 
     if left is None or right is None:
         return False
@@ -140,7 +141,7 @@ def _eval_group(group: Dict, computed: Dict[str, pd.Series], i: int) -> bool:
     logic = group.get("logic", "and").lower()
     conditions = group.get("conditions", [])
     results = [_eval_condition(c, computed, i) for c in conditions]
-    return all(results) if logic == "and" else any(results)
+    return bool(results) and (all(results) if logic == "and" else any(results))
 
 
 class DSLEvaluator:

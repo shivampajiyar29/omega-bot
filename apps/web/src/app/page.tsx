@@ -64,7 +64,7 @@ export default function DashboardPage() {
 
   // Live price feed
   const allSyms = ["BTCUSDT","ETHUSDT","BNBUSDT","SOLUSDT","XRPUSDT","RELIANCE","TCS","INFY"];
-  const { prices, connected } = useMarketFeed({ symbols: allSyms });
+  const { prices, sources, connected } = useMarketFeed({ symbols: allSyms });
 
   const qc = useQueryClient();
   useEffect(() => {
@@ -78,9 +78,7 @@ export default function DashboardPage() {
 
   const runningBots   = bots.filter((b: any) => b.status === "running").length;
   const openPositions = Array.isArray(positions) ? positions.length : 0;
-  const unrealizedPnl = Array.isArray(positions)
-    ? positions.reduce((s: number, p: any) => s + (p.unrealized_pnl ?? 0), 0)
-    : (summary as any)?.unrealized_pnl ?? 0;
+  const unrealizedPnl = summary?.unrealized_pnl ?? 0;
   const portfolioVal  = (summary as any)?.portfolio_value ?? 1_000_000;
   const ordersToday   = (summary as any)?.orders_today ?? orders.length;
 
@@ -93,8 +91,8 @@ export default function DashboardPage() {
           <div style={{ display:"flex", alignItems:"center", gap:8, marginTop:4 }}>
             <span style={{ width:7, height:7, borderRadius:"50%", background: connected ? "var(--green)" : "var(--amber)", display:"inline-block" }}/>
             <span style={{ fontSize:11, color:"var(--text3)" }}>
-              {connected ? "Live WebSocket" : "Connecting…"} ·{" "}
-              {aiSignals.length} AI signals active
+              {connected ? "Market stream connected" : "Connecting…"} ·{" "}
+              {aiSignals.length} advisory signals
             </span>
           </div>
         </div>
@@ -114,8 +112,8 @@ export default function DashboardPage() {
       {/* KPI Cards */}
       <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:10, marginBottom:16 }}>
         {[
-          { label:"Portfolio Value",  value:`₹${portfolioVal.toLocaleString("en-IN",{maximumFractionDigits:0})}`, color:"var(--text)",  sub:"Paper capital" },
-          { label:"Unrealized P&L",   value:`${unrealizedPnl>=0?"+":""}₹${unrealizedPnl.toLocaleString("en-IN",{maximumFractionDigits:2})}`, color: unrealizedPnl>=0?"var(--green)":"var(--red)", sub:"Open positions" },
+          { label:"INR Portfolio Value",  value:`₹${portfolioVal.toLocaleString("en-IN",{maximumFractionDigits:0})}`, color:"var(--text)",  sub:"Paper capital" },
+          { label:"INR Unrealized P&L",   value:`${unrealizedPnl>=0?"+":""}₹${unrealizedPnl.toLocaleString("en-IN",{maximumFractionDigits:2})}`, color: unrealizedPnl>=0?"var(--green)":"var(--red)", sub:"Open positions" },
           { label:"Running Bots",     value: runningBots.toString(),  color:"var(--blue)",  sub:`${bots.length} total` },
           { label:"Open Positions",   value: openPositions.toString(), color:"var(--text)", sub:`${ordersToday} orders today` },
         ].map((c: any) => (
@@ -144,15 +142,15 @@ export default function DashboardPage() {
                 {market.slice(0,6).map((m: any) => {
                   const livePx = prices[m.symbol];
                   const px     = livePx ?? m.price ?? 0;
-                  const pct    = m.change_pct ?? m.pct ?? 0;
+                  const pct    = m.change_pct ?? m.pct;
                   return (
                     <div key={m.symbol} style={{ background:"var(--bg3)", borderRadius:8, padding:"10px 12px" }}>
-                      <div style={{ fontSize:10, color:"var(--text3)", fontFamily:"Syne,sans-serif", marginBottom:4 }}>{m.symbol}</div>
+                      <div style={{ fontSize:10, color:"var(--text3)", fontFamily:"Syne,sans-serif", marginBottom:4 }}>{m.symbol} · {sources[m.symbol] ?? m.source ?? "unknown"}</div>
                       <div style={{ fontFamily:"IBM Plex Mono,monospace", fontWeight:700, fontSize:14 }}>
                         {px > 100 ? px.toLocaleString("en-IN",{maximumFractionDigits:2}) : px.toFixed(4)}
                       </div>
-                      <div style={{ fontSize:11, marginTop:2, color: pct>=0?"var(--green)":"var(--red)" }}>
-                        {pct>=0?"+":""}{pct.toFixed(2)}%
+                      <div style={{ fontSize:11, marginTop:2, color: (pct ?? 0)>=0?"var(--green)":"var(--red)" }}>
+                        {typeof pct === "number" ? `${pct>=0?"+":""}${pct.toFixed(2)}%` : "No actual change data"}
                       </div>
                     </div>
                   );
@@ -177,7 +175,7 @@ export default function DashboardPage() {
               <table style={{ width:"100%", borderCollapse:"collapse" }}>
                 <thead>
                   <tr>
-                    {["Symbol","Side","Qty","Avg Price","Live Price","P&L"].map(h => (
+                    {["Symbol","Side","Qty","Avg Price","Last Price","P&L"].map(h => (
                       <th key={h} style={{ fontSize:10, color:"var(--text3)", fontFamily:"Syne,sans-serif", textAlign:"left", padding:"4px 8px", borderBottom:"1px solid var(--border)", fontWeight:500 }}>{h}</th>
                     ))}
                   </tr>
@@ -200,7 +198,7 @@ export default function DashboardPage() {
                         <td style={{ padding:"8px", fontFamily:"IBM Plex Mono,monospace", fontSize:12 }}>{Number(p.avg_price).toFixed(2)}</td>
                         <td style={{ padding:"8px", fontFamily:"IBM Plex Mono,monospace", fontSize:12, color:"var(--green)" }}>{Number(livePx).toFixed(2)}</td>
                         <td style={{ padding:"8px", fontFamily:"Syne,sans-serif", fontWeight:700, fontSize:12, color: unr>=0?"var(--green)":"var(--red)" }}>
-                          {unr>=0?"+":""}₹{unr.toFixed(2)}
+                          {unr>=0?"+":""}{p.symbol.endsWith("USDT") ? "USDT " : "₹"}{unr.toFixed(2)}
                         </td>
                       </tr>
                     );

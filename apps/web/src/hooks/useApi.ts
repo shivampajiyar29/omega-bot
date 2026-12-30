@@ -95,7 +95,7 @@ export function useKillAllBots() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.killAllBots,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["bots"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["bots"] }); qc.invalidateQueries({ queryKey: ["risk"] }); },
   });
 }
 
@@ -380,6 +380,8 @@ export function usePlaceOrder() {
   return useMutation({
     mutationFn: api.placeOrder,
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["trading", "positions"] });
+      qc.invalidateQueries({ queryKey: ["risk"] });
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["positions"] });
       qc.invalidateQueries({ queryKey: ["portfolio"] });

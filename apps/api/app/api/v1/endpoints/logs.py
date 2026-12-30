@@ -22,6 +22,7 @@ class LogCreate(BaseModel):
     details: Optional[dict] = None
 
 
+@router.get("", response_model=List[dict], include_in_schema=False)
 @router.get("/", response_model=List[dict])
 async def list_logs(
     action: Optional[str] = None,
@@ -38,6 +39,7 @@ async def list_logs(
     return [_l(log_entry) for log_entry in result.scalars().all()]
 
 
+@router.post("", response_model=dict, status_code=201, include_in_schema=False)
 @router.post("/", response_model=dict, status_code=201)
 async def write_log(data: LogCreate, db: AsyncSession = Depends(get_db)):
     """Internal endpoint for writing audit log entries."""

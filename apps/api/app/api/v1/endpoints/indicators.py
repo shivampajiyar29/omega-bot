@@ -42,6 +42,7 @@ class AIGenerateRequest(BaseModel):
 
 # ─── List & Get ───────────────────────────────────────────────────────────────
 
+@router.get("", response_model=List[dict], include_in_schema=False)
 @router.get("/", response_model=List[dict])
 async def list_custom_indicators():
     """List all custom indicators (built-ins + user-created)."""
@@ -58,6 +59,7 @@ async def get_custom_indicator(indicator_id: str):
 
 # ─── Create ───────────────────────────────────────────────────────────────────
 
+@router.post("", response_model=dict, status_code=201, include_in_schema=False)
 @router.post("/", response_model=dict, status_code=201)
 async def create_custom_indicator(data: IndicatorCreate):
     """
@@ -120,15 +122,16 @@ async def test_indicator_code(data: IndicatorTest):
 
     try:
         result = execute_custom_indicator(data.code, df, data.params)
-        output_values = result.dropna().tail(20).tolist()
+        non_null_series = result.dropna()
+        output_values = non_null_series.tail(20).tolist()
         return {
             "valid":       True,
-            "output":      [round(v, 4) for v in output_values],
-            "length":      len(result),
-            "non_null":    result.notna().sum(),
-            "min":         round(float(result.min()), 4),
-            "max":         round(float(result.max()), 4),
-            "last":        round(float(result.dropna().iloc[-1]), 4) if result.notna().any() else None,
+            "output":      [round(float(v), 4) for v in output_values],
+            "length":      int(len(result)),
+            "non_null":    int(non_null_series.shape[0]),
+            "min":         round(float(non_null_series.min()), 4) if not non_null_series.empty else None,
+            "max":         round(float(non_null_series.max()), 4) if not non_null_series.empty else None,
+            "last":        round(float(non_null_series.iloc[-1]), 4) if not non_null_series.empty else None,
             "error":       None,
         }
     except IndicatorSafetyError as e:

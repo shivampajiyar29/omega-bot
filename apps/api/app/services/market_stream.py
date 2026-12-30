@@ -56,19 +56,20 @@ def _get_redis() -> redis.Redis:
     global _redis_client
     with _redis_lock:
         if _redis_client is None:
-            _redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+            _redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
         return _redis_client
 
 
 # ── Price write ───────────────────────────────────────────────────────────────
 
-def _write_tick(symbol: str, price: float, exchange: str) -> None:
+def _write_tick(symbol: str, price: float, exchange: str, source: str = "seed") -> None:
     sym = symbol.upper()
     r   = _get_redis()
     payload = {
         "symbol":    sym,
         "price":     price,
         "exchange":  exchange,
+        "source": source,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
     r.hset(BASE_HASH,  sym, str(price))
@@ -76,6 +77,8 @@ def _write_tick(symbol: str, price: float, exchange: str) -> None:
     r.lpush(CANDLE_KEY_FMT.format(symbol=sym), str(price))
     r.ltrim(CANDLE_KEY_FMT.format(symbol=sym), 0, 299)   # keep 300 candles
     r.sadd(SYMBOL_LIST_KEY, sym)
+    if source != "seed":
+        _record_bars(r, sym, price, source)
 
 
 # ── Binance REST (real crypto prices) ────────────────────────────────────────
@@ -111,7 +114,7 @@ def tick_crypto_symbol(symbol: str, real_price: Optional[float] = None) -> float
         shock = random.gauss(0, 1)
         price = base * math.exp(drift + vol * shock)
 
-    _write_tick(sym, round(price, 6), "BINANCE")
+    _write_tick(sym, round(price, 6), "BINANCE", "live" if real_price and real_price > 0 else "simulated")
     return price
 
 
@@ -123,7 +126,7 @@ def tick_indian_symbol(symbol: str) -> float:
     vol  = 0.002
     drift = 0.00003
     price = base * math.exp(drift + vol * random.gauss(0, 1))
-    _write_tick(sym, round(price, 2), "NSE")
+    _write_tick(sym, round(price, 2), "NSE", "simulated")
     return price
 
 
@@ -290,3 +293,56 @@ async def start_market_stream() -> None:
         except Exception:
             logger.exception("Market stream tick failed")
         await asyncio.sleep(2.0)
+
+# Sampled OHLC, not exchange-provided candles. Reset continuity on source changes.
+TIMEFRAMES = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
+              "1h": 3600, "4h": 14400, "1d": 86400}
+
+
+def _record_bars(r, symbol, price, source):
+    now = int(time.time())
+    for tf, interval in TIMEFRAMES.items():
+        key = f"{REDIS_PREFIX}:bars:v2:{symbol}:{tf}"
+        bucket = now // interval * interval
+        raw = r.get(key)
+        bar = json.loads(raw) if raw else None
+        if bar and now - bar.get("last_sample", 0) > 45:
+            r.delete(key + ":closed")
+            bar = None
+        if bar and bar["source"] == source and bar["timestamp"] == bucket:
+            bar.update(high=max(bar["high"], price), low=min(bar["low"], price), close=price)
+        else:
+            if bar and bar["source"] == source and bar["timestamp"] + interval == bucket:
+                r.lpush(key + ":closed", json.dumps(bar))
+                r.ltrim(key + ":closed", 0, 299)
+            else:
+                r.delete(key + ":closed")
+            bar = {"timestamp": bucket, "open": price, "high": price, "low": price,
+                   "close": price, "source": source}
+        bar["last_sample"] = now
+        r.set(key, json.dumps(bar))
+
+
+def get_fresh_price(symbol, max_age=45):
+    tick = get_latest_price(symbol)
+    try:
+        if tick and tick.get("source") in ("live", "simulated"):
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(tick["timestamp"])).total_seconds()
+            price = float(tick["price"])
+            if 0 <= age <= max_age and math.isfinite(price) and price > 0:
+                return tick
+    except (ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
+def get_closed_bars(symbol, timeframe):
+    tick = get_fresh_price(symbol)
+    if not tick or timeframe not in TIMEFRAMES:
+        return []
+    key = f"{REDIS_PREFIX}:bars:v2:{symbol}:{timeframe}:closed"
+    bars = [json.loads(v) for v in reversed(_get_redis().lrange(key, 0, 299))]
+    interval = TIMEFRAMES[timeframe]
+    if not bars or bars[-1]["timestamp"] != int(time.time()) // interval * interval - interval:
+        return []
+    return bars if all(b["source"] == tick["source"] for b in bars) else []

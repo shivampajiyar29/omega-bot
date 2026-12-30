@@ -1,83 +1,136 @@
-# OmegaBot
+# OmegaBot — paper trading workstation
 
-## What is OmegaBot?
-OmegaBot is an advanced trading bot designed to automate trading strategies in various financial markets, providing users with tools to optimize their trading performance.
+OmegaBot is a FastAPI + Next.js personal algorithmic trading project. This update
+keeps the existing dashboard, strategy builder, charts, paper-trading screen,
+portfolio, backtester and connector catalog, but makes the active execution path
+explicitly **paper-only**. It is not an investment service or a validated live
+broker integration.
 
-## Quick Start
-To get started with OmegaBot, follow these steps:
-1. Clone the repository: `git clone https://github.com/shivampajiyar29/omega-bot.git`
-2. Install the required dependencies: `npm install`
-3. Configure your trading settings in the `config.json` file.
-4. Run the bot: `node index.js`
+## Quick start (Windows, macOS or Linux)
 
-## Core Features
-- **Automated Trading**: Execute trades automatically based on predefined strategies.
-- **Backtesting**: Test your strategies against historical data.
-- **Real-time Data Monitoring**: Get live updates on market movements.
+Install Docker Desktop or Docker Engine with Compose v2. From this directory:
 
-## Architecture
-OmegaBot is built on a modular architecture that allows for easy extension and maintenance. The main components include:
-- **Core Module**: Handles the main trading logic.
-- **Data Module**: Manages data retrieval and processing.
-- **User Interface**: Provides a dashboard for users to monitor and control the bot.
+**Windows PowerShell**
 
-## Tech Stack
-- **Programming Language**: JavaScript (Node.js)
-- **Database**: MongoDB
-- **Framework**: Express.js
-- **API**: RESTful APIs for integration with brokers.
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
 
-## Supported Brokers
-OmegaBot currently supports the following brokers:
-- Binance
-- Coinbase Pro
-- Kraken
+**Linux / macOS**
 
-## Strategy DSL
-OmegaBot includes a Domain Specific Language (DSL) for defining trading strategies, allowing users to create complex strategies with minimal coding.
+```bash
+cp .env.example .env
+docker compose up --build
+```
 
-## Risk Management
-Users can define risk management rules to protect their investments, including:
-- Stop-Loss Orders
-- Take-Profit Targets
+Then open:
 
-## Module System
-The module system allows you to add or remove trading strategies and features dynamically, enabling a customizable trading experience.
+- Dashboard: http://localhost:13000
+- API docs: http://localhost:18000/docs
+- Health: http://localhost:18000/health
 
-## Development Modes
-OmegaBot supports the following development modes:
-- **Development Mode**: For testing purposes, enables debug logs.
-- **Production Mode**: For live trading, disables debug logs.
+Allow the API and Redis to start before trading. No exchange API keys are required.
+All published ports in the root Compose file bind to loopback. The default
+development configuration has no login, so **do not expose it to a network**.
 
-## Service URLs
-- **Real-time Market Data**: `https://api.marketdata.com`
-- **Trading API**: `https://api.broker.com/trade`
+To protect even your local instance, edit `.env` and set a unique
+`ADMIN_PASSWORD` (at least 12 characters) and random `SECRET_KEY` (at least
+32 characters). Generate a secret with `python -c "import secrets; print(secrets.token_hex(32))"`.
+Restart the stack. The browser will ask for the operator password. Never commit
+`.env`, credentials, local databases or Redis dumps. For external deployments,
+production mode, HTTPS, exact CORS origin configuration, and secure passwords
+are mandatory; production Compose has not been exercised in this environment.
 
-## Deployment
-To deploy OmegaBot, consider using cloud services like AWS or DigitalOcean for optimal performance and scalability.
+## How to use
 
-## Design System
-OmegaBot features a clean and user-friendly design system for the UI, ensuring ease of use and accessibility.
+1. Select a supported symbol on Paper Trading. INR and USDT are separate
+   virtual wallets (₹10,00,000 and 10,000 USDT).
+2. Place a positive-quantity market buy or sell. A current server-side tick is
+   required; a missing or stale tick rejects the trade. No fabricated
+   caller-supplied fill prices or short sales are accepted.
+3. Create a strategy in Strategy Builder and create a paper bot for that
+   strategy. Starting a bot explicitly enables its selected strategy for that
+   symbol. A bot uses an immutable DSL snapshot and waits for sufficient
+   completed sampled bars (at least 30; a 15-minute strategy normally needs
+   7.5 hours of uninterrupted samples). Advisory signals do not execute orders.
+4. Use **KILL ALL** in the top bar to stop bots and block new buys. Existing
+   positions are not automatically liquidated. You can manually sell open paper
+   positions. Use **UNLOCK PAPER** to allow new entries; bots remain stopped.
+5. The portfolio records fills and shows actual simulated accounting. A
+   historical equity curve only appears when snapshots have been recorded.
 
-## Useful Commands
-- `start`: Start the trading bot.
-- `stop`: Stop the trading bot.
-- `status`: Check the current status of the bot.
+## Data and execution limitations
 
-## Troubleshooting
-For common issues and their solutions, refer to the troubleshooting section in our documentation.
+- Public Binance quotes are marked live when fetched successfully; Indian
+  equities and failed Binance fetches use explicitly marked simulated data.
+  Samples are not exchange OHLCV. Bots use completed sampled bars with no
+  volume, and continuity is reset if the source changes or samples go stale.
+- Historical charts may use synthetic candles; backtests currently use
+  synthetic history. Neither is evidence of actual strategy profitability.
+- Supported automated strategies: long-only, standard price/EMA/SMA/RSI/MACD/
+  Bollinger/ATR indicators and fixed quantity or fixed notional sizing,
+  supported percentage exits. Unsupported strategies are rejected at start.
+  Stops are checked at completed bars and fills are simulated; they are not
+  guaranteed stop-loss orders. No brokerage, tax, fees, slippage, order book,
+  volume or real brokerage settlement is modeled in the DB paper simulator.
+- Risk checks enforce hard per-order notional, wallet balance, open position
+  count, paper exposure, symbol restrictions, and loss cap on entries.
+  Default INR max order is ₹50,000, loss cap ₹5,000; USDT defaults 500 and 50.
+  Loss metric is UTC day's realized P&L plus current unrealized P&L. Legacy
+  fills may not have realized-P&L tags. INR profile limits can tighten
+  defaults, bot-specific caps use that bot's currency. Trading hours and
+  per-trade-loss profile fields are not guaranteed broker-level controls.
+- One running bot per symbol; a running bot controls the shared wallet's open
+  position for that symbol. Stop before manual trades. Use one API process;
+  Celery's legacy trade-writing tasks are intentionally disabled. Bots stop
+  after API restart and require explicit reactivation.
+- No real broker orders, live cancellations, or external webhook execution.
+  Connector catalog and optional AI experiments are retained; they have not
+  been verified as live integrations. Webhook execution returns HTTP 501.
+- Single-operator cookie authentication (optional for loopback dev, required
+  for production); not a multi-tenant identity or security-audited service.
 
-## Roadmap
-Future enhancements and features are continually being planned. Stay tuned for updates!
+## Upgrade an existing checkout
 
-## Documentation
-For detailed documentation, visit our [Wiki](https://github.com/shivampajiyar29/omega-bot/wiki).
+Back up the database and Redis before updating. This release is safest with
+a fresh paper database: old data may contain mixed-currency trades, forged
+fill prices, incomplete closes, or missing daily P&L tags. No historical
+balances are silently repaired. Reconcile legacy data before reuse. Do not
+run the old and new API against the same database simultaneously.
 
-## Contributing
-We welcome contributions! Please read our `CONTRIBUTING.md` for guidelines.
+The distribution includes the full updated source and a Git patch based on
+upstream tree `58c3d2eb9fc63af96791d24c9fb4a17b3ea16ec9`. Apply the patch on
+a separate branch of your existing repository; review the diff before pushing.
+Tracked caches/logs and binary build artifacts are not included in the source
+distribution.
 
-## License
-OmegaBot is licensed under the MIT License.
+## Development and checks
 
-## Support
-For support, please open an issue on GitHub or contact us at support@omegabot.com.
+Backend (Python 3.11 recommended), from apps/api:
+
+```bash
+python -m venv .venv
+# activate the environment for your OS
+pip install -r requirements.txt
+python -m pytest -m "not integration"
+python -m compileall -q app
+```
+
+Integration tests require an actual Redis service and test database. Use a
+dedicated database (the test suite creates/drops tables).
+
+Frontend, from apps/web:
+
+```bash
+npm ci
+npm run type-check
+npm run build
+```
+
+For direct development, start Redis, configure API environment variables and
+`uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1`. Run
+`npm run dev` in the web folder with `NEXT_PUBLIC_API_URL=http://localhost:8000`
+and `NEXT_PUBLIC_WS_URL=ws://localhost:8000` (defaults).
+
+See [UPGRADE_NOTES.md](UPGRADE_NOTES.md) for the review findings and verification.

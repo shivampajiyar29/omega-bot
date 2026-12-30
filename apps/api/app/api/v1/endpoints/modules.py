@@ -42,6 +42,7 @@ class ModuleUpdate(BaseModel):
     config: Optional[dict] = None
 
 
+@router.get("", response_model=List[dict], include_in_schema=False)
 @router.get("/", response_model=List[dict])
 async def list_modules(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(EnabledModule))

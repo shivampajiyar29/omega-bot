@@ -29,6 +29,7 @@ class BacktestCreate(BaseModel):
     name: Optional[str] = None
 
 
+@router.get("", response_model=List[dict], include_in_schema=False)
 @router.get("/", response_model=List[dict])
 async def list_backtests(db: AsyncSession = Depends(get_db)):
     result = await db.execute(
@@ -38,6 +39,7 @@ async def list_backtests(db: AsyncSession = Depends(get_db)):
     return [_bt_to_dict(bt) for bt in backtests]
 
 
+@router.post("", response_model=dict, include_in_schema=False)
 @router.post("/", response_model=dict)
 async def create_backtest(
     data: BacktestCreate,
@@ -155,6 +157,7 @@ async def _run_backtest_task(bt_id: str, strategy_dsl: dict, data: BacktestCreat
                 k: v for k, v in results.__dict__.items()
                 if k not in ("equity_curve", "trade_log", "monthly_returns")
             }
+            bt.results = {**bt.results, "data_source": "simulated"}
             bt.equity_curve = results.equity_curve
             bt.trade_log = results.trade_log
             bt.completed_at = datetime.utcnow()

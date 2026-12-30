@@ -1,4 +1,6 @@
 "use client";
+import { BASE_URL } from "@/lib/api";
+const apiFetch = (path: string, init?: RequestInit) => fetch(BASE_URL + path, { ...init, credentials: "include" });
 import { useState, useEffect } from "react";
 
 const STAR = ["","★","★★","★★★","★★★★","★★★★★"];
@@ -15,8 +17,8 @@ export default function JournalPage() {
   const load = async () => {
     try {
       const [e, s] = await Promise.all([
-        fetch("/api/v1/journal/").then(r => r.json()),
-        fetch("/api/v1/journal/stats/summary").then(r => r.json()),
+        apiFetch("/api/v1/journal/").then(r => r.json()),
+        apiFetch("/api/v1/journal/stats/summary").then(r => r.json()),
       ]);
       setEntries(Array.isArray(e) ? e : []);
       setStats(s);
@@ -27,7 +29,7 @@ export default function JournalPage() {
 
   const save = async () => {
     try {
-      await fetch("/api/v1/journal/", {
+      await apiFetch("/api/v1/journal/", {
         method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({
           ...form,

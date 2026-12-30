@@ -9,7 +9,7 @@ from pydantic import BaseModel
 import uuid
 
 from app.core.database import get_db
-from app.models.models import Strategy, StrategyVersion
+from app.models.models import Strategy, StrategyVersion, Bot, Backtest
 from app.strategy.dsl import StrategyDSL, SAMPLE_STRATEGIES
 
 router = APIRouter()
@@ -31,6 +31,7 @@ class StrategyUpdate(BaseModel):
     tags: Optional[List[str]] = None
 
 
+@router.get("", response_model=List[dict], include_in_schema=False)
 @router.get("/", response_model=List[dict])
 async def list_strategies(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Strategy).order_by(Strategy.updated_at.desc()))
@@ -51,6 +52,7 @@ async def get_strategy(strategy_id: str, db: AsyncSession = Depends(get_db)):
     return _s(s)
 
 
+@router.post("", response_model=dict, status_code=201, include_in_schema=False)
 @router.post("/", response_model=dict, status_code=201)
 async def create_strategy(data: StrategyCreate, db: AsyncSession = Depends(get_db)):
     # Validate DSL
@@ -134,6 +136,8 @@ async def delete_strategy(strategy_id: str, db: AsyncSession = Depends(get_db)):
     s = await db.get(Strategy, strategy_id)
     if not s:
         raise HTTPException(status_code=404, detail="Strategy not found")
+    if (await db.execute(select(Bot.id).where(Bot.strategy_id == strategy_id).limit(1))).first() or (await db.execute(select(Backtest.id).where(Backtest.strategy_id == strategy_id).limit(1))).first():
+        raise HTTPException(409, "Strategy is referenced by bots or backtests")
     await db.delete(s)
     await db.commit()
     return {"deleted": True}

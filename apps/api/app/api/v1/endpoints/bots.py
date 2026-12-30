@@ -1,269 +1,194 @@
-"""
-Bots API — create, start, stop, and monitor trading bots.
-Each bot runs a real paper trading loop using live market prices and AI signals.
-"""
+"""Persisted paper bot lifecycle; stopped by default and on restart."""
 from __future__ import annotations
-
-import asyncio
-import logging
-import json
+from datetime import timezone
+import math
 import uuid
-from datetime import datetime
-from typing import Optional
-
+from typing import Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import get_db
-from app.models.models import Bot, BotStatus, Strategy, BrokerConnector
+from app.models.models import AppSetting, Bot, BotStatus, Strategy, TradingMode, MarketType, Order, RiskEvent
+from app.services.paper_trading import trade_lock, get_mock_connector, killed, now, KILL_KEY, PaperOrderError, paper_positions
+from app.services.market_stream import DEFAULT_SYMBOLS, TIMEFRAMES
+from app.services.paper_account import currency
 
 router = APIRouter()
 
-# bot_id → running asyncio Task
-_bot_tasks: dict[str, asyncio.Task] = {}
-
 
 class BotCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=256)
     strategy_id: str
     connector_id: Optional[str] = None
     symbol: str
     exchange: str = "NSE"
     market_type: str = "equity"
-    trading_mode: str = "paper"
+    trading_mode: Literal["paper"] = "paper"
     risk_config: Optional[dict] = None
 
 
+def validate_strategy(dsl):
+    sizing = dsl.get("sizing") or {}
+    if sizing.get("method") not in ("fixed_value", "fixed_quantity", "fixed_qty"):
+        raise HTTPException(422, "Use fixed_value or fixed_quantity sizing")
+    try:
+        if not math.isfinite(float(sizing["value"])) or float(sizing["value"]) <= 0:
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(422, "Sizing must be positive")
+    if dsl.get("timeframe", "15m") not in TIMEFRAMES:
+        raise HTTPException(422, "Unsupported timeframe")
+    if not (dsl.get("entry", {}).get("long") or {}).get("conditions"):
+        raise HTTPException(422, "A long entry condition is required")
+    if dsl.get("allow_short") or dsl.get("entry", {}).get("short"):
+        raise HTTPException(422, "Paper bots are long-only")
+    if any(i.get("type") not in ("ema", "sma", "rsi", "macd", "bbands", "atr", "price") for i in dsl.get("indicators", [])):
+        raise HTTPException(422, "Unsupported indicator; sampled feed does not include volume")
+    if not dsl.get("exits") or any(e.get("type") not in ("fixed_stop", "fixed_target", "indicator_signal")
+                                  or e.get("unit", "pct") not in ("pct", None) for e in dsl["exits"]):
+        raise HTTPException(422, "Use supported percentage stops/targets or indicator exits")
+
+
+@router.get("", include_in_schema=False)
 @router.get("/")
 async def list_bots(db: AsyncSession = Depends(get_db)):
-    rows = (await db.execute(select(Bot).order_by(Bot.created_at.desc()))).scalars().all()
-    return [_b(b) for b in rows]
+    return [_b(b) for b in (await db.execute(select(Bot).order_by(Bot.created_at.desc()))).scalars()]
 
 
+@router.post("", status_code=201, include_in_schema=False)
 @router.post("/", status_code=201)
 async def create_bot(data: BotCreate, db: AsyncSession = Depends(get_db)):
-    strat = await db.get(Strategy, data.strategy_id)
-    if not strat:
-        raise HTTPException(404, "Strategy not found")
+    if data.symbol.upper() not in DEFAULT_SYMBOLS:
+        raise HTTPException(422, "Unsupported symbol")
+    async with trade_lock:
+        if not await db.get(Strategy, data.strategy_id):
+            raise HTTPException(404, "Strategy not found")
+        try:
+            conn = await get_mock_connector(db)
+        except PaperOrderError as exc:
+            raise HTTPException(409, str(exc))
+        if data.connector_id and data.connector_id != conn.id:
+            raise HTTPException(422, "Only the mock paper connector is supported")
+        risk = data.risk_config or {}
+        for k in ("max_order_value", "max_daily_loss", "max_open_positions", "max_margin_pct"):
+            if k in risk:
+                try:
+                    if not math.isfinite(float(risk[k])) or float(risk[k]) <= 0:
+                        raise ValueError()
+                except (ValueError, TypeError):
+                    raise HTTPException(422, f"Invalid {k}")
+        bot = Bot(id=str(uuid.uuid4()), name=data.name, strategy_id=data.strategy_id,
+                  connector_id=conn.id, symbol=data.symbol.upper(), exchange="PAPER",
+                  market_type=MarketType.CRYPTO if currency(data.symbol) == "USDT" else MarketType.EQUITY,
+                  trading_mode=TradingMode.PAPER, status=BotStatus.STOPPED, risk_config=risk, config={})
+        db.add(bot)
+        await db.commit()
+        await db.refresh(bot)
+        return _b(bot)
 
-    conn_id = data.connector_id
-    if not conn_id:
-        res  = await db.execute(select(BrokerConnector).where(BrokerConnector.is_default.is_(True)).limit(1))
-        conn = res.scalar_one_or_none()
-        if not conn:
-            res2  = await db.execute(select(BrokerConnector).limit(1))
-            conn  = res2.scalar_one_or_none()
-        if conn:
-            conn_id = conn.id
-        else:
-            conn = BrokerConnector(
-                id=str(uuid.uuid4()), name="mock",
-                display_name="Paper Trading",
-                adapter_class="app.adapters.broker.mock_broker.MockBrokerAdapter",
-                enabled=True, is_default=True, status="connected",
-                trading_mode="paper", market_types=["equity", "crypto"],
-            )
-            db.add(conn)
-            await db.flush()
-            conn_id = conn.id
 
-    bot = Bot(
-        id=str(uuid.uuid4()),
-        name=data.name,
-        strategy_id=data.strategy_id,
-        connector_id=conn_id,
-        symbol=data.symbol.upper(),
-        exchange=data.exchange.upper(),
-        trading_mode=data.trading_mode,
-        status=BotStatus.STOPPED,
-        risk_config=data.risk_config or {
-            "max_daily_loss": 5000,
-            "max_order_value": 50000,
-            "max_open_positions": 10,
-            "symbol_blacklist": [],
-        },
-        config={"timeframe": "15m"},
-    )
-    db.add(bot)
-    await db.commit()
-    await db.refresh(bot)
-    return _b(bot)
+async def get_one(db, bot_id):
+    bot = await db.get(Bot, bot_id)
+    if not bot:
+        raise HTTPException(404, "Bot not found")
+    return bot
 
 
 @router.get("/{bot_id}")
 async def get_bot(bot_id: str, db: AsyncSession = Depends(get_db)):
-    bot = await db.get(Bot, bot_id)
-    if not bot:
-        raise HTTPException(404, "Bot not found")
-    return _b(bot)
+    return _b(await get_one(db, bot_id))
 
 
 @router.post("/{bot_id}/start")
 async def start_bot(bot_id: str, db: AsyncSession = Depends(get_db)):
-    bot = await db.get(Bot, bot_id)
-    if not bot:
-        raise HTTPException(404, "Bot not found")
-
-    strat = await db.get(Strategy, bot.strategy_id)
-    if not strat:
-        raise HTTPException(404, "Strategy not found")
-
-    # Cancel existing task
-    old = _bot_tasks.pop(bot_id, None)
-    if old and not old.done():
-        old.cancel()
-
-    bot.status     = BotStatus.RUNNING
-    bot.started_at = datetime.utcnow()
-    await db.commit()
-
-    # Launch real paper trading loop
-    task = asyncio.create_task(
-        _run_bot_loop(bot_id, bot.symbol, strat.dsl or {})
-    )
-    _bot_tasks[bot_id] = task
-
-    return {"status": "started", "bot_id": bot_id,
-            "message": f"Bot running paper trades on {bot.symbol}"}
+    async with trade_lock:
+        bot = await get_one(db, bot_id)
+        if await killed(db):
+            raise HTTPException(409, "Emergency stop active; resume trading first")
+        if bot.status == BotStatus.RUNNING:
+            return {"status": "started", "bot_id": bot_id}
+        try:
+            conn = await get_mock_connector(db)
+        except PaperOrderError as exc:
+            raise HTTPException(409, str(exc))
+        if bot.trading_mode != TradingMode.PAPER or bot.connector_id != conn.id or bot.symbol not in DEFAULT_SYMBOLS:
+            raise HTTPException(422, "Only supported paper bots can start")
+        if (await db.execute(select(Bot).where(Bot.symbol == bot.symbol, Bot.status == BotStatus.RUNNING))).scalars().first():
+            raise HTTPException(409, "Another bot is running on this symbol")
+        strat = await db.get(Strategy, bot.strategy_id)
+        if not strat:
+            raise HTTPException(404, "Strategy not found")
+        validate_strategy(strat.dsl or {})
+        # Each running bot uses an immutable strategy snapshot until explicitly restarted.
+        bot.status, bot.started_at = BotStatus.RUNNING, now()
+        bot.config = {"timeframe": (strat.dsl or {}).get("timeframe", "15m"), "strategy_snapshot": strat.dsl or {},
+                      "run_id": uuid.uuid4().hex, "started_bucket": int(now().replace(tzinfo=timezone.utc).timestamp())}
+        await db.commit()
+        return {"status": "started", "bot_id": bot_id, "message": "Paper strategy enabled; waiting for completed bars."}
 
 
 @router.post("/{bot_id}/stop")
 async def stop_bot(bot_id: str, db: AsyncSession = Depends(get_db)):
-    bot = await db.get(Bot, bot_id)
-    if not bot:
-        raise HTTPException(404, "Bot not found")
-
-    task = _bot_tasks.pop(bot_id, None)
-    if task and not task.done():
-        task.cancel()
-
-    bot.status     = BotStatus.STOPPED
-    bot.stopped_at = datetime.utcnow()
-    await db.commit()
-    return {"status": "stopped", "bot_id": bot_id}
+    async with trade_lock:
+        bot = await get_one(db, bot_id)
+        bot.status, bot.stopped_at = BotStatus.STOPPED, now()
+        await db.commit()
+        return {"status": "stopped", "bot_id": bot_id}
 
 
 @router.post("/{bot_id}/pause")
 async def pause_bot(bot_id: str, db: AsyncSession = Depends(get_db)):
-    bot = await db.get(Bot, bot_id)
-    if not bot:
-        raise HTTPException(404, "Bot not found")
-    bot.status = BotStatus.PAUSED
-    await db.commit()
-    return {"status": "paused"}
+    async with trade_lock:
+        bot = await get_one(db, bot_id)
+        bot.status = BotStatus.PAUSED
+        await db.commit()
+        return {"status": "paused"}
 
 
 @router.post("/kill-all")
 async def kill_all_bots(db: AsyncSession = Depends(get_db)):
-    for task in list(_bot_tasks.values()):
-        if not task.done():
-            task.cancel()
-    _bot_tasks.clear()
+    async with trade_lock:
+        flag = await db.get(AppSetting, KILL_KEY)
+        if flag:
+            flag.value = True
+        else:
+            db.add(AppSetting(key=KILL_KEY, value=True, description="Emergency paper trading stop"))
+        rows = (await db.execute(select(Bot).where(Bot.status.in_([BotStatus.RUNNING, BotStatus.PAUSED])))).scalars().all()
+        for b in rows:
+            b.status, b.stopped_at = BotStatus.STOPPED, now()
+        db.add(RiskEvent(event_type="kill_switch", severity="high", message=f"Emergency stop: {len(rows)} bots stopped; buys blocked"))
+        await db.commit()
+        return {"stopped": len(rows), "kill_switch_active": True}
 
-    rows = (await db.execute(
-        select(Bot).where(Bot.status == BotStatus.RUNNING)
-    )).scalars().all()
-    for b in rows:
-        b.status     = BotStatus.STOPPED
-        b.stopped_at = datetime.utcnow()
-    await db.commit()
-    return {"stopped": len(rows)}
+
+@router.post("/resume-trading")
+async def resume_trading(db: AsyncSession = Depends(get_db)):
+    async with trade_lock:
+        flag = await db.get(AppSetting, KILL_KEY)
+        if flag:
+            flag.value = False
+        await db.commit()
+        return {"kill_switch_active": False, "message": "Trading unlocked; bots remain stopped"}
 
 
 @router.delete("/{bot_id}")
 async def delete_bot(bot_id: str, db: AsyncSession = Depends(get_db)):
-    bot = await db.get(Bot, bot_id)
-    if not bot:
-        raise HTTPException(404, "Bot not found")
-    task = _bot_tasks.pop(bot_id, None)
-    if task and not task.done():
-        task.cancel()
-    await db.delete(bot)
-    await db.commit()
-    return {"deleted": True}
+    async with trade_lock:
+        bot = await get_one(db, bot_id)
+        if bot.status == BotStatus.RUNNING:
+            raise HTTPException(409, "Stop bot before deleting")
+        if (await db.execute(select(Order).where(Order.bot_id == bot_id).limit(1))).scalars().first():
+            raise HTTPException(409, "Bot has order history; retain it for audit")
+        await db.delete(bot)
+        await db.commit()
+        return {"deleted": True}
 
 
-# ── Real Bot Loop ─────────────────────────────────────────────────────────────
-
-async def _run_bot_loop(bot_id: str, symbol: str, strategy_dsl: dict) -> None:
-    """
-    Real paper trading loop:
-      1. Get live closes from Redis
-      2. Get AI signal (Gemini → rule-based fallback)
-      3. Store signal in Redis
-      4. Execute paper trade via paper_trading service
-      5. Sleep 10s, repeat
-    """
-    from app.services import market_stream
-    from app.services.ai_strategy import get_ai_signal
-    from app.services.paper_trading import execute_pending_signals_async
-    from app.core.database import AsyncSessionLocal
-    from app.models.models import Bot
-
-    log = logging.getLogger(f"bot.{bot_id[:8]}")
-    log.info("Bot loop STARTED — symbol=%s", symbol)
-
-    cycle = 0
-    while True:
-        try:
-            # 1. Get closes
-            closes = await asyncio.to_thread(market_stream.get_last_closes, symbol, 30)
-
-            if len(closes) >= 5:
-                # 2. Generate AI signal
-                sig = await get_ai_signal(symbol, closes)
-                log.info("Signal %s → %s (%.0f%% conf, src=%s)",
-                         symbol, sig["action"].upper(),
-                         sig["confidence"] * 100, sig["source"])
-
-                # 3. Store in Redis
-                r = await asyncio.to_thread(market_stream._get_redis)
-                await asyncio.to_thread(
-                    r.set,
-                    market_stream.AI_SIGNAL_KEY_FMT.format(symbol=symbol.upper()),
-                    json.dumps({**sig, "symbol": symbol.upper()}),
-                    "EX", 120
-                )
-
-                # 4. Execute paper trade from signal
-                await execute_pending_signals_async()
-
-            # 5. Check bot still running in DB every 5 cycles
-            if cycle % 5 == 0:
-                async with AsyncSessionLocal() as db:
-                    bot = await db.get(Bot, bot_id)
-                    if not bot or str(bot.status).lower() not in ("running", "botstatus.running"):
-                        log.info("Bot %s stopped/paused → exiting loop", bot_id)
-                        break
-
-            cycle += 1
-
-        except asyncio.CancelledError:
-            log.info("Bot %s task cancelled", bot_id)
-            break
-        except Exception as e:
-            log.error("Bot loop error: %s", e)
-
-        await asyncio.sleep(10)
-
-    log.info("Bot loop ENDED — symbol=%s", symbol)
-
-
-def _b(bot: Bot) -> dict:
-    return {
-        "id":           bot.id,
-        "name":         bot.name,
-        "strategy_id":  bot.strategy_id,
-        "connector_id": bot.connector_id,
-        "symbol":       bot.symbol,
-        "exchange":     bot.exchange,
-        "trading_mode": getattr(bot.trading_mode, "value", str(bot.trading_mode)) if bot.trading_mode else "paper",
-        "status":       getattr(bot.status,       "value", str(bot.status)),
-        "config":       bot.config,
-        "risk_config":  bot.risk_config,
-        "started_at":   bot.started_at.isoformat()  if bot.started_at  else None,
-        "stopped_at":   bot.stopped_at.isoformat()  if bot.stopped_at  else None,
-        "created_at":   bot.created_at.isoformat()  if bot.created_at  else None,
-    }
+def _b(bot):
+    return {"id": bot.id, "name": bot.name, "strategy_id": bot.strategy_id,
+            "connector_id": bot.connector_id, "symbol": bot.symbol, "exchange": bot.exchange,
+            "market_type": bot.market_type.value, "trading_mode": bot.trading_mode.value,
+            "status": bot.status.value, "config": bot.config, "risk_config": bot.risk_config,
+            **{k: getattr(bot, k).isoformat() if getattr(bot, k) else None for k in
+               ("started_at", "stopped_at", "created_at")}}
