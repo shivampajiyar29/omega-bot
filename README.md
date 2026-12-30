@@ -60,6 +60,65 @@ are mandatory; production Compose has not been exercised in this environment.
 5. The portfolio records fills and shows actual simulated accounting. A
    historical equity curve only appears when snapshots have been recorded.
 
+## How the system fits together
+
+The browser talks to the FastAPI service. The API reads and writes paper
+accounting in the database and uses Redis for market data and streaming. Market
+quotes can come from public Binance endpoints or the clearly labeled simulated
+Indian-market feed. Broker connectors are catalog entries; they do not send
+real orders.
+
+```mermaid
+flowchart LR
+    Operator[Operator in browser]
+    Web[Next.js web app]
+    API[FastAPI API]
+    Paper[Paper trading and risk checks]
+    DB[(Database\nwallets, bots, orders, fills)]
+    Redis[(Redis\nmarket cache and stream)]
+    Binance[Public Binance quotes]
+    Sim[Simulated Indian quotes]
+    AI[Optional AI services]
+
+    Operator --> Web
+    Web -->|HTTP and WebSocket| API
+    API --> Paper
+    Paper <--> DB
+    API <--> Redis
+    Binance --> Redis
+    Sim --> Redis
+    API -. optional assistant requests .-> AI
+```
+
+## Paper bot execution flow
+
+Starting a bot opts that bot into evaluating its saved strategy. It waits for
+enough completed sampled bars before producing a decision. A decision is still
+checked against the paper risk limits and a fresh server-side quote before a
+simulated fill is recorded.
+
+```mermaid
+flowchart TD
+    Start([Operator starts a paper bot]) --> Validate{Strategy supported?}
+    Validate -->|No| Reject[Reject bot start]
+    Validate -->|Yes| Sample[Collect market samples]
+    Sample --> Warmup{Enough completed bars?}
+    Warmup -->|No| Sample
+    Warmup -->|Yes| Evaluate[Evaluate the bot strategy]
+    Evaluate --> Decision{Entry or exit decision?}
+    Decision -->|No| Sample
+    Decision -->|Yes| Risk{Risk limits and fresh quote pass?}
+    Risk -->|No| Skip[Skip order]
+    Risk -->|Yes| Fill[Simulate paper fill]
+    Fill --> Update[Update wallet, position, and portfolio]
+    Skip --> Sample
+    Update --> Sample
+    Kill[KILL ALL] --> Halt[Stop bots and block new buys]
+```
+
+These flows describe the local paper simulator. They do not connect to a live
+broker or place real orders.
+
 ## Data and execution limitations
 
 - Public Binance quotes are marked live when fetched successfully; Indian
