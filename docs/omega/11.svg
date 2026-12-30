@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="88" viewBox="0 0 900 88" font-family="Arial,sans-serif">
+<title>Record the simulated fill · Portfolio</title>
+<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#192d46"/><stop offset="1" stop-color="#0c1527"/></linearGradient></defs>
+<rect x="2" y="2" width="896" height="84" rx="17" fill="url(#g)" stroke="#fdba74" stroke-width="2"/>
+<circle cx="868" cy="44" r="16" fill="#fdba74" opacity=".12"/>
+<path d="M862 41l6 6 6 -6" fill="none" stroke="#fdba74" stroke-width="2.4"/>
+<circle cx="48" cy="44" r="25" fill="#fdba74"/><text x="48" y="51" font-size="20" fill="#0c1527" text-anchor="middle" font-weight="bold">06</text><text x="98" y="53" font-size="27" fill="white" text-anchor="start" font-weight="bold">Record the simulated fill</text><text x="813" y="51" font-size="21" fill="#fdba74" text-anchor="end" font-weight="bold">Portfolio</text>
+</svg>
