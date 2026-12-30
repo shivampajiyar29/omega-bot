@@ -62,54 +62,101 @@ are mandatory; production Compose has not been exercised in this environment.
 
 ## How OmegaBot works
 
-In the local Docker stack, FastAPI runs both the market stream and the bot
-loop. Follow the **quotes** to see where prices come from, or follow a
-**manual order** to see where a simulated fill lands.
+Click a card to expand its details here. Click again to collapse it.
 
-```mermaid
-flowchart TD
-    Binance[Binance quotes] --> Stream[Market stream]
-    Simulated[Simulated prices] --> Stream
+### Paper trading architecture
 
-    Stream --> Redis[(Redis / ticks and bars)]
-    Redis -->|Quotes: HTTP + WS| API[FastAPI routes]
-    Redis -->|Closed bars| Bots[Paper bots]
-    Redis --> Dashboard[Next.js dashboard]
-
-    API -->|Manual orders| Paper[Paper trading service]
-    Bots -->|Bot orders| Paper
-    Dashboard -->|Fresh price| Paper
-
-    Paper --> DB[(PostgreSQL<br/>wallets, positions and fills)]
-```
-
-The [market stream](apps/api/app/services/market_stream.py) also produces
-advisory signals. They cannot place orders. The
-[paper trading service](apps/api/app/services/paper_trading.py) handles both
-manual and automated orders. No order goes to a live broker.
+<table>
+<tr><td align="center" valign="top" colspan="6">
+<details>
+<summary><picture><img src="docs/omega/0.svg" width="54%" alt="Next.js dashboard · Workspace"></picture></summary>
+<p><strong>Next.js dashboard</strong> · Workspace</p>
+<p>The dashboard sends manual requests to FastAPI and receives WebSocket updates. The server selects the fill price.</p>
+<a href="apps/api/app/main.py">View main.py</a>
+</details>
+</td></tr>
+<tr><td align="center" valign="top" colspan="3">
+<details>
+<summary><picture><img src="docs/omega/1.svg" width="87%" alt="Market stream · Quotes"></picture></summary>
+<p><strong>Market stream</strong> · Quotes</p>
+<p>Public Binance quotes feed crypto symbols. Indian equities and failed crypto requests use labelled simulated prices. Advisory signals cannot place orders.</p>
+<a href="apps/api/app/services/market_stream.py">View market_stream.py</a>
+</details>
+</td><td align="center" valign="top" colspan="3">
+<details>
+<summary><picture><img src="docs/omega/2.svg" width="87%" alt="FastAPI · Server"></picture></summary>
+<p><strong>FastAPI</strong> · Server</p>
+<p>FastAPI starts the market stream and bot loop. Manual and automated orders share one paper trading service.</p>
+<a href="apps/api/app/main.py">View main.py</a>
+</details>
+</td></tr>
+<tr><td align="center" valign="top" colspan="2">
+<details>
+<summary><picture><img src="docs/omega/3.svg" width="87%" alt="Redis · Market data"></picture></summary>
+<p><strong>Redis</strong> · Market data</p>
+<p>Redis caches ticks and sampled bars. Stale samples or a change of price source reset bar continuity.</p>
+<a href="apps/api/app/services/market_stream.py">View market_stream.py</a>
+</details>
+</td><td align="center" valign="top" colspan="2">
+<details>
+<summary><picture><img src="docs/omega/4.svg" width="87%" alt="Paper trading · Execution"></picture></summary>
+<p><strong>Paper trading</strong> · Execution</p>
+<p>The service checks fresh prices and order limits. Stop the running bot before trading its symbol manually.</p>
+<a href="apps/api/app/services/paper_trading.py">View paper_trading.py</a>
+</details>
+</td><td align="center" valign="top" colspan="2">
+<details>
+<summary><picture><img src="docs/omega/5.svg" width="87%" alt="PostgreSQL · Ledger"></picture></summary>
+<p><strong>PostgreSQL</strong> · Ledger</p>
+<p>PostgreSQL stores orders, positions and fills in the local Docker stack. INR and USDT balances stay separate.</p>
+<a href="apps/api/app/services/paper_trading.py">View paper_trading.py</a>
+</details>
+</td></tr>
+</table>
 
 ## When does a bot trade?
 
-Starting a bot saves a snapshot of its strategy. On each pass, the
-[API loop](apps/api/app/main.py) checks running paper bots against their
-snapshots. A completed bar triggers evaluation only once it is eligible.
+<details>
+<summary><picture><img src="docs/omega/6.svg" width="94%" alt="Start a paper bot · Strategy"></picture></summary>
+<p><strong>Start a paper bot</strong> · Strategy</p>
+<p>Starting a bot enables a saved strategy snapshot for one symbol. After an API restart, start the bot again explicitly.</p>
+<a href="apps/api/app/services/paper_trading.py">View paper_trading.py</a>
+</details>
 
-```mermaid
-flowchart TD
-    Running[Running paper bot] --> Bars{30+ closed bars<br/>and a new bar to evaluate?}
-    Bars -->|Yes| Evaluate[Evaluate strategy and position]
-    Bars -->|No| Hold[Wait for next pass]
+<details>
+<summary><picture><img src="docs/omega/7.svg" width="94%" alt="Wait for completed bars · Market data"></picture></summary>
+<p><strong>Wait for completed bars</strong> · Market data</p>
+<p>The bot needs at least 30 completed sampled bars and a new eligible bar. At 15 minutes per bar, 30 bars span 7.5 hours.</p>
+<a href="apps/api/app/services/market_stream.py">View market_stream.py</a>
+</details>
 
-    Evaluate -->|Enter while flat| Buy[Size a buy]
-    Evaluate -->|Exit while long| Sell[Close position]
-    Evaluate -->|Hold| Hold
+<details>
+<summary><picture><img src="docs/omega/8.svg" width="94%" alt="Evaluate the strategy · Decision"></picture></summary>
+<p><strong>Evaluate the strategy</strong> · Decision</p>
+<p>The evaluator reads completed bars and the current position. Without an entry or exit decision, the bot waits.</p>
+<a href="apps/api/app/services/paper_trading.py">View paper_trading.py</a>
+</details>
 
-    Buy --> Check{Fresh quote and<br/>order checks pass?}
-    Sell --> Check
+<details>
+<summary><picture><img src="docs/omega/9.svg" width="94%" alt="Size a buy or close a position · Order"></picture></summary>
+<p><strong>Size a buy or close a position</strong> · Order</p>
+<p>A buy requires no open position. Fixed notional sizing converts value to quantity using a fresh tick. An exit closes the existing long position.</p>
+<a href="apps/api/app/services/paper_trading.py">View paper_trading.py</a>
+</details>
 
-    Check -->|No| Skip[Skip order]
-    Check -->|Yes| Fill[Record fill and update<br/>wallet and position]
-```
+<details>
+<summary><picture><img src="docs/omega/10.svg" width="94%" alt="Check price and risk limits · Validation"></picture></summary>
+<p><strong>Check price and risk limits</strong> · Validation</p>
+<p>Missing or stale server quotes block orders. Buys also face wallet, exposure and loss limits. Failed checks produce no fill.</p>
+<a href="apps/api/app/services/paper_trading.py">View paper_trading.py</a>
+</details>
+
+<details>
+<summary><picture><img src="docs/omega/11.svg" width="94%" alt="Record the simulated fill · Portfolio"></picture></summary>
+<p><strong>Record the simulated fill</strong> · Portfolio</p>
+<p>A simulated fill updates the paper balance and position. The portfolio reflects the result. No order is sent to a live broker.</p>
+<a href="apps/api/app/services/paper_trading.py">View paper_trading.py</a>
+</details>
 
 **KILL ALL** stops bots and blocks buys. Open positions stay in the wallet
 and can still be sold manually. **UNLOCK PAPER** allows new entries again.

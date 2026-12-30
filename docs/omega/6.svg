@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="88" viewBox="0 0 900 88" font-family="Arial,sans-serif">
+<title>Start a paper bot · Strategy</title>
+<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#192d46"/><stop offset="1" stop-color="#0c1527"/></linearGradient></defs>
+<rect x="2" y="2" width="896" height="84" rx="17" fill="url(#g)" stroke="#5eead4" stroke-width="2"/>
+<circle cx="868" cy="44" r="16" fill="#5eead4" opacity=".12"/>
+<path d="M862 41l6 6 6 -6" fill="none" stroke="#5eead4" stroke-width="2.4"/>
+<circle cx="48" cy="44" r="25" fill="#5eead4"/><text x="48" y="51" font-size="20" fill="#0c1527" text-anchor="middle" font-weight="bold">01</text><text x="98" y="53" font-size="27" fill="white" text-anchor="start" font-weight="bold">Start a paper bot</text><text x="813" y="51" font-size="21" fill="#5eead4" text-anchor="end" font-weight="bold">Strategy</text><path d="M48 70v12m-6 -6 6 6 6 -6" stroke="#5eead4" stroke-width="2" fill="none"/>
+</svg>
