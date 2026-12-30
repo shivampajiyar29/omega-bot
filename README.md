@@ -66,7 +66,22 @@ In the local Docker stack, FastAPI runs both the market stream and the bot
 loop. Follow the **quotes** to see where prices come from, or follow a
 **manual order** to see where a simulated fill lands.
 
-![Market feeds supply Redis. Manual orders and bot decisions share a paper trading service.](docs/architecture.png)
+```mermaid
+flowchart TD
+    Binance[Binance quotes] --> Stream[Market stream]
+    Simulated[Simulated prices] --> Stream
+
+    Stream --> Redis[(Redis / ticks and bars)]
+    Redis -->|Quotes: HTTP + WS| API[FastAPI routes]
+    Redis -->|Closed bars| Bots[Paper bots]
+    Redis --> Dashboard[Next.js dashboard]
+
+    API -->|Manual orders| Paper[Paper trading service]
+    Bots -->|Bot orders| Paper
+    Dashboard -->|Fresh price| Paper
+
+    Paper --> DB[(PostgreSQL<br/>wallets, positions and fills)]
+```
 
 The [market stream](apps/api/app/services/market_stream.py) also produces
 advisory signals. They cannot place orders. The
@@ -79,7 +94,22 @@ Starting a bot saves a snapshot of its strategy. On each pass, the
 [API loop](apps/api/app/main.py) checks running paper bots against their
 snapshots. A completed bar triggers evaluation only once it is eligible.
 
-![A running bot checks completed bars, evaluates its strategy and verifies each order before a simulated fill.](docs/execution.png)
+```mermaid
+flowchart TD
+    Running[Running paper bot] --> Bars{30+ closed bars<br/>and a new bar to evaluate?}
+    Bars -->|Yes| Evaluate[Evaluate strategy and position]
+    Bars -->|No| Hold[Wait for next pass]
+
+    Evaluate -->|Enter while flat| Buy[Size a buy]
+    Evaluate -->|Exit while long| Sell[Close position]
+    Evaluate -->|Hold| Hold
+
+    Buy --> Check{Fresh quote and<br/>order checks pass?}
+    Sell --> Check
+
+    Check -->|No| Skip[Skip order]
+    Check -->|Yes| Fill[Record fill and update<br/>wallet and position]
+```
 
 **KILL ALL** stops bots and blocks buys. Open positions stay in the wallet
 and can still be sold manually. **UNLOCK PAPER** allows new entries again.
