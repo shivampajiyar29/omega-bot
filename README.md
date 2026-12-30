@@ -60,64 +60,30 @@ are mandatory; production Compose has not been exercised in this environment.
 5. The portfolio records fills and shows actual simulated accounting. A
    historical equity curve only appears when snapshots have been recorded.
 
-## How the system fits together
+## How OmegaBot works
 
-The browser talks to the FastAPI service. The API reads and writes paper
-accounting in the database and uses Redis for market data and streaming. Market
-quotes can come from public Binance endpoints or the clearly labeled simulated
-Indian-market feed. Broker connectors are catalog entries; they do not send
-real orders.
+In the local Docker stack, FastAPI runs both the market stream and the bot
+loop. Follow the **quotes** to see where prices come from, or follow a
+**manual order** to see where a simulated fill lands.
 
-```mermaid
-flowchart LR
-    Operator[Operator in browser]
-    Web[Next.js web app]
-    API[FastAPI API]
-    Paper[Paper trading and risk checks]
-    DB[(Database\nwallets, bots, orders, fills)]
-    Redis[(Redis\nmarket cache and stream)]
-    Binance[Public Binance quotes]
-    Sim[Simulated Indian quotes]
-    AI[Optional AI services]
+![Market feeds supply Redis. Manual orders and bot decisions share a paper trading service.](docs/architecture.png)
 
-    Operator --> Web
-    Web -->|HTTP and WebSocket| API
-    API --> Paper
-    Paper <--> DB
-    API <--> Redis
-    Binance --> Redis
-    Sim --> Redis
-    API -. optional assistant requests .-> AI
-```
+The [market stream](apps/api/app/services/market_stream.py) also produces
+advisory signals. They cannot place orders. The
+[paper trading service](apps/api/app/services/paper_trading.py) handles both
+manual and automated orders. No order goes to a live broker.
 
-## Paper bot execution flow
+## When does a bot trade?
 
-Starting a bot opts that bot into evaluating its saved strategy. It waits for
-enough completed sampled bars before producing a decision. A decision is still
-checked against the paper risk limits and a fresh server-side quote before a
-simulated fill is recorded.
+Starting a bot saves a snapshot of its strategy. On each pass, the
+[API loop](apps/api/app/main.py) checks running paper bots against their
+snapshots. A completed bar triggers evaluation only once it is eligible.
 
-```mermaid
-flowchart TD
-    Start([Operator starts a paper bot]) --> Validate{Strategy supported?}
-    Validate -->|No| Reject[Reject bot start]
-    Validate -->|Yes| Sample[Collect market samples]
-    Sample --> Warmup{Enough completed bars?}
-    Warmup -->|No| Sample
-    Warmup -->|Yes| Evaluate[Evaluate the bot strategy]
-    Evaluate --> Decision{Entry or exit decision?}
-    Decision -->|No| Sample
-    Decision -->|Yes| Risk{Risk limits and fresh quote pass?}
-    Risk -->|No| Skip[Skip order]
-    Risk -->|Yes| Fill[Simulate paper fill]
-    Fill --> Update[Update wallet, position, and portfolio]
-    Skip --> Sample
-    Update --> Sample
-    Kill[KILL ALL] --> Halt[Stop bots and block new buys]
-```
+![A running bot checks completed bars, evaluates its strategy and verifies each order before a simulated fill.](docs/execution.png)
 
-These flows describe the local paper simulator. They do not connect to a live
-broker or place real orders.
+**KILL ALL** stops bots and blocks buys. Open positions stay in the wallet
+and can still be sold manually. **UNLOCK PAPER** allows new entries again.
+Restart each bot explicitly to resume automation.
 
 ## Data and execution limitations
 
@@ -136,8 +102,8 @@ broker or place real orders.
 - Risk checks enforce hard per-order notional, wallet balance, open position
   count, paper exposure, symbol restrictions, and loss cap on entries.
   Default INR max order is ₹50,000, loss cap ₹5,000; USDT defaults 500 and 50.
-  Loss metric is UTC day's realized P&L plus current unrealized P&L. Legacy
-  fills may not have realized-P&L tags. INR profile limits can tighten
+  Loss metric is UTC day's realized P&amp;L plus current unrealized P&amp;L. Legacy
+  fills may not have realized-P&amp;L tags. INR profile limits can tighten
   defaults, bot-specific caps use that bot's currency. Trading hours and
   per-trade-loss profile fields are not guaranteed broker-level controls.
 - One running bot per symbol; a running bot controls the shared wallet's open
@@ -154,7 +120,7 @@ broker or place real orders.
 
 Back up the database and Redis before updating. This release is safest with
 a fresh paper database: old data may contain mixed-currency trades, forged
-fill prices, incomplete closes, or missing daily P&L tags. No historical
+fill prices, incomplete closes, or missing daily P&amp;L tags. No historical
 balances are silently repaired. Reconcile legacy data before reuse. Do not
 run the old and new API against the same database simultaneously.
 
